@@ -5,6 +5,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,20 +46,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,15 +76,21 @@ import kotlin.math.abs
 @Composable
 internal fun AppDrawer(
     theme: WallpaperTheme,
+    apps: List<AppInfo>,
+    useThemedIcons: Boolean,
+    appInteractionActive: Boolean,
     drawerState: AnchoredDraggableState<DrawerValue>,
     onDismiss: () -> Unit,
     onPullDown: (Float) -> Float,
     onRelease: (Float) -> Unit,
+    onAppLongPress: (AppInfo, Offset) -> Unit,
+    onAppDragStart: (AppInfo, Offset) -> Unit,
+    onAppDragMove: (Offset) -> Unit,
+    onAppDragEnd: (Offset) -> Unit,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     var query by remember { mutableStateOf("") }
-    val apps = remember { loadInstalledApps(context) }
     val gridState = rememberLazyGridState()
 
     // Same palette and motion as the context menu, so switching wallpapers
@@ -100,6 +116,8 @@ internal fun AppDrawer(
         animationSpec = colorSpec,
         label = "drawerAccentColor",
     )
+    val themedIconBackground = theme.rowColor.toArgb()
+    val themedIconForeground = theme.accentColor.toArgb()
 
     val visibleApps = remember(query, apps) {
         val filter = query.trim()
@@ -130,7 +148,8 @@ internal fun AppDrawer(
                     .fillMaxWidth()
                     .height(48.dp)
                     .clickable(onClick = onDismiss, onClickLabel = "Close app drawer")
-                    .pointerInput(onPullDown, onRelease) {
+                    .pointerInput(onPullDown, onRelease, appInteractionActive) {
+                        if (appInteractionActive) return@pointerInput
                         var netDragPx = 0f
                         detectDragGestures(
                             onDragStart = { netDragPx = 0f },
@@ -224,7 +243,8 @@ internal fun AppDrawer(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 8.dp)
-                        .pointerInput(onPullDown, onRelease, gridState, drawerState) {
+                        .pointerInput(onPullDown, onRelease, gridState, drawerState, appInteractionActive) {
+                            if (appInteractionActive) return@pointerInput
                             awaitPointerEventScope {
                                 while (true) {
                                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -268,10 +288,30 @@ internal fun AppDrawer(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     items(items = visibleApps, key = { it.packageName }) { app ->
+                        val icon = remember(
+                            app.icon,
+                            useThemedIcons,
+                            themedIconBackground,
+                            themedIconForeground,
+                        ) {
+                            if (useThemedIcons) {
+                                app.icon.asThemedIcon(
+                                    backgroundArgb = themedIconBackground,
+                                    foregroundArgb = themedIconForeground,
+                                )
+                            } else {
+                                app.icon
+                            }
+                        }
                         AppTile(
                             app = app,
+                            icon = icon,
                             textColor = inkColor,
                             onClick = { launchApp(context, app.packageName) },
+                            onLongPress = onAppLongPress,
+                            onDragStart = onAppDragStart,
+                            onDragMove = onAppDragMove,
+                            onDragEnd = onAppDragEnd,
                         )
                     }
                 }
@@ -281,17 +321,120 @@ internal fun AppDrawer(
 }
 
 @Composable
-private fun AppTile(app: AppInfo, textColor: Color, onClick: () -> Unit) {
-    val icon = remember(app.icon) { app.icon.toImageBitmap() }
+private fun AppTile(
+    app: AppInfo,
+    icon: Drawable,
+    textColor: Color,
+    onClick: () -> Unit,
+    onLongPress: (AppInfo, Offset) -> Unit,
+    onDragStart: (AppInfo, Offset) -> Unit,
+    onDragMove: (Offset) -> Unit,
+    onDragEnd: (Offset) -> Unit,
+) {
+    val image = remember(icon) { icon.toImageBitmap() }
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val touchSlop = with(density) { 8.dp.toPx() }
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    // Keep the gesture handler alive while the menu/drag state changes; only the
+    // callbacks need to be fresh.
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragMove by rememberUpdatedState(onDragMove)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick, onClickLabel = "Open ${app.label}"),
+            .onGloballyPositioned { coordinates = it }
+            .pointerInput(app.packageName) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val start = down.position
+                        val pointerId: PointerId = down.id
+                        var lastWindowPosition = coordinates?.localToWindow(start) ?: start
+
+                        // 1) Quick tap launches; movement before the menu is a grid scroll.
+                        val menuTimedOut = withTimeoutOrNull(300L) {
+                            while (true) {
+                                val change = awaitPointerEvent(PointerEventPass.Main)
+                                    .changes.firstOrNull { it.id == pointerId }
+                                    ?: return@withTimeoutOrNull
+                                lastWindowPosition = coordinates
+                                    ?.localToWindow(change.position)
+                                    ?: change.position
+                                if ((change.position - start).getDistance() > touchSlop) {
+                                    return@withTimeoutOrNull
+                                }
+                                if (change.changedToUp()) {
+                                    currentOnClick()
+                                    return@withTimeoutOrNull
+                                }
+                            }
+                        } == null
+                        if (!menuTimedOut) continue
+
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        currentOnLongPress(app, lastWindowPosition)
+
+                        // 2) Keep holding to dismiss the menu and start dragging. Moving
+                        // after the menu appears also starts the drag immediately.
+                        var dragStarted = false
+                        val dragTimedOut = withTimeoutOrNull(400L) {
+                            while (true) {
+                                val change = awaitPointerEvent(PointerEventPass.Main)
+                                    .changes.firstOrNull { it.id == pointerId }
+                                    ?: return@withTimeoutOrNull
+                                val windowPosition = coordinates
+                                    ?.localToWindow(change.position)
+                                    ?: change.position
+                                lastWindowPosition = windowPosition
+                                if (change.changedToUp()) return@withTimeoutOrNull
+                                if ((change.position - start).getDistance() > touchSlop) {
+                                    dragStarted = true
+                                    change.consume()
+                                    currentOnDragStart(app, windowPosition)
+                                    currentOnDragMove(windowPosition)
+                                    return@withTimeoutOrNull
+                                }
+                            }
+                        } == null
+
+                        if (dragTimedOut) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            currentOnDragStart(app, lastWindowPosition)
+                        } else if (!dragStarted) {
+                            continue
+                        }
+
+                        // 3) Drag preview follows the finger. The parent closes the
+                        // drawer on drag start, so the home grid is already revealed.
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Main)
+                                .changes.firstOrNull { it.id == pointerId }
+                                ?: break
+                            val windowPosition = coordinates
+                                ?.localToWindow(change.position)
+                                ?: change.position
+                            lastWindowPosition = windowPosition
+                            val isUp = change.changedToUp()
+                            change.consume()
+                            currentOnDragMove(windowPosition)
+                            if (isUp) {
+                                currentOnDragEnd(windowPosition)
+                                break
+                            }
+                        }
+                    }
+                }
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(
-            bitmap = icon,
+            bitmap = image,
             contentDescription = null,
             modifier = Modifier.size(48.dp),
             contentScale = ContentScale.Fit,
@@ -309,13 +452,13 @@ private fun AppTile(app: AppInfo, textColor: Color, onClick: () -> Unit) {
     }
 }
 
-private data class AppInfo(
+internal data class AppInfo(
     val label: String,
     val packageName: String,
     val icon: Drawable,
 )
 
-private fun loadInstalledApps(context: Context): List<AppInfo> {
+internal fun loadInstalledApps(context: Context): List<AppInfo> {
     val packageManager = context.packageManager
     val launcherIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
 
@@ -334,12 +477,29 @@ private fun loadInstalledApps(context: Context): List<AppInfo> {
         .toList()
 }
 
-private fun launchApp(context: Context, packageName: String) {
+internal fun launchApp(context: Context, packageName: String) {
     val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return
     context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
-private fun Drawable.toImageBitmap(): ImageBitmap {
+internal fun openAppInfo(context: Context, packageName: String) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:$packageName"),
+    )
+    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+@Suppress("DEPRECATION")
+internal fun uninstallApp(context: Context, packageName: String) {
+    val intent = Intent(
+        Intent.ACTION_UNINSTALL_PACKAGE,
+        Uri.parse("package:$packageName"),
+    )
+    context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+internal fun Drawable.toImageBitmap(): ImageBitmap {
     val width = intrinsicWidth.coerceAtLeast(1)
     val height = intrinsicHeight.coerceAtLeast(1)
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)

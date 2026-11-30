@@ -72,6 +72,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -79,6 +80,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -129,11 +132,25 @@ internal enum class DrawerValue { Closed, Open }
 
 @Composable
 fun M3LScreen() {
+    val context = LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var useThemedIcons by remember { mutableStateOf(loadThemedIcons(context)) }
     val drawerState = remember { AnchoredDraggableState(DrawerValue.Closed) }
     var selectedThemeIndex by remember { mutableIntStateOf(0) }
     var touchOffset by remember { mutableStateOf(Offset.Zero) }
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val apps = remember { loadInstalledApps(context) }
+    var homeSlots by remember { mutableStateOf(loadHomeApps(context)) }
+    var homeGridBounds by remember { mutableStateOf(Rect.Zero) }
+
+    var appMenu by remember { mutableStateOf<AppInfo?>(null) }
+    var appMenuTouch by remember { mutableStateOf(Offset.Zero) }
+    var appMenuSize by remember { mutableStateOf(IntSize.Zero) }
+
+    var dragApp by remember { mutableStateOf<AppInfo?>(null) }
+    var dragPosition by remember { mutableStateOf(Offset.Zero) }
 
     val selectedTheme = WallpaperThemes[selectedThemeIndex]
     val snackbarHostState = remember { SnackbarHostState() }
@@ -176,8 +193,95 @@ fun M3LScreen() {
         scope.launch { drawerState.animateTo(target, drawerSnapSpec) }
     }
 
-    BackHandler(enabled = drawerState.settledValue == DrawerValue.Open) { closeDrawer() }
+    fun homeSlotAt(position: Offset): Int? {
+        val bounds = homeGridBounds
+        if (bounds.isEmpty) return null
+        // Expand bounds slightly to be more forgiving for drops near edges (~24dp)
+        val pad = 72f // ~24dp at 3x density
+        val expanded = android.graphics.Rect(
+            (bounds.left - pad).toInt(),
+            (bounds.top - pad).toInt(),
+            (bounds.right + pad).toInt(),
+            (bounds.bottom + pad).toInt(),
+        )
+        if (position.x < expanded.left || position.x > expanded.right) return null
+        if (position.y < expanded.top || position.y > expanded.bottom) return null
+        val cellWidth = expanded.width() / 4f
+        val cellHeight = expanded.height() / 4f
+        if (cellWidth <= 0f || cellHeight <= 0f) return null
+        val col = ((position.x - expanded.left) / cellWidth).toInt().coerceIn(0, 3)
+        val row = ((position.y - expanded.top) / cellHeight).toInt().coerceIn(0, 3)
+        return row * 4 + col
+    }
+
+    fun placeAppOnHome(app: AppInfo, index: Int): Boolean {
+        if (index !in 0 until HOME_SLOTS) return false
+        val nextSlots = homeSlots.toMutableList()
+        while (nextSlots.size < HOME_SLOTS) nextSlots += ""
+        nextSlots[index] = app.packageName
+        homeSlots = nextSlots
+        saveHomeApps(context, nextSlots)
+        return true
+    }
+
+    fun addAppToFirstFreeSlot(app: AppInfo) {
+        val index = homeSlots.indexOfFirst { it.isEmpty() }
+        if (index < 0) {
+            scope.launch { snackbarHostState.showSnackbar("Home grid is full") }
+            return
+        }
+        if (placeAppOnHome(app, index)) {
+            scope.launch { snackbarHostState.showSnackbar("${app.label} added to home") }
+            closeDrawer()
+        }
+    }
+
+    fun handleAppLongPress(app: AppInfo, position: Offset) {
+        appMenu = app
+        appMenuTouch = position
+        appMenuSize = IntSize.Zero
+    }
+
+    fun handleAppDragStart(app: AppInfo, position: Offset) {
+        appMenu = null
+        dragApp = app
+        dragPosition = position
+        // Once the icon starts moving, the drawer gets out of the way so the
+        // home grid is immediately available as a drop target.
+        closeDrawer()
+    }
+
+    fun handleAppDragMove(position: Offset) {
+        dragPosition = position
+    }
+
+    fun handleAppDragEnd(position: Offset) {
+        val app = dragApp
+        dragApp = null
+        dragPosition = Offset.Zero
+
+        val slot = homeSlotAt(position)
+        if (app != null && slot != null && placeAppOnHome(app, slot)) {
+            scope.launch { snackbarHostState.showSnackbar("${app.label} added to home") }
+        }
+        closeDrawer()
+    }
+
+    val hoverIndex = if (dragApp != null) homeSlotAt(dragPosition) ?: -1 else -1
+
+    BackHandler(enabled = drawerState.settledValue == DrawerValue.Open &&
+        appMenu == null && dragApp == null) { closeDrawer() }
     BackHandler(enabled = menuOpen) { menuOpen = false }
+    BackHandler(enabled = appMenu != null) { appMenu = null }
+    BackHandler(enabled = dragApp != null) {
+        dragApp = null
+        closeDrawer()
+    }
+
+    fun setThemedIcons(enabled: Boolean) {
+        useThemedIcons = enabled
+        saveThemedIcons(context, enabled)
+    }
 
     fun showStub(label: String) {
         scope.launch { snackbarHostState.showSnackbar("$label is coming soon") }
@@ -232,6 +336,22 @@ fun M3LScreen() {
                 ((touchOffset.y - cardY) / cardHeightPx).coerceIn(0f, 1f),
             )
 
+            val appCardWidthPx = if (appMenuSize.width > 0) {
+                appMenuSize.width.toFloat()
+            } else {
+                with(density) { 208.dp.toPx() }
+            }
+            val appCardHeightPx = if (appMenuSize.height > 0) {
+                appMenuSize.height.toFloat()
+            } else {
+                with(density) { 164.dp.toPx() }
+            }
+            val appMaxX = (constraints.maxWidth - padPx - appCardWidthPx).coerceAtLeast(minX)
+            val appMaxY = (constraints.maxHeight - safeBottomPx - padPx - appCardHeightPx)
+                .coerceAtLeast(minY)
+            val appCardX = (appMenuTouch.x - appCardWidthPx).coerceIn(minX, appMaxX)
+            val appCardY = appMenuTouch.y.coerceIn(minY, appMaxY)
+
             val popupSpring = spring<Float>(
                 dampingRatio = 0.78f,
                 stiffness = Spring.StiffnessMediumLow,
@@ -273,6 +393,21 @@ fun M3LScreen() {
             ) {
                 Wallpaper(theme = selectedTheme, modifier = Modifier.fillMaxSize())
                 Clock()
+                HomeAppGrid(
+                    slots = homeSlots,
+                    apps = apps,
+                    theme = selectedTheme,
+                    useThemedIcons = useThemedIcons,
+                    dropActive = dragApp != null,
+                    hoverIndex = hoverIndex,
+                    onAppClick = { packageName -> launchApp(context, packageName) },
+                    onBounds = { bounds -> homeGridBounds = bounds },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(horizontal = 10.dp)
+                        .padding(top = 196.dp),
+                )
             }
 
             // Barely-there scrim, interactive only while the menu is open.
@@ -317,6 +452,10 @@ fun M3LScreen() {
                     selectedIndex = selectedThemeIndex,
                     onSelectTheme = { selectedThemeIndex = it },
                     onStub = { label -> showStub(label) },
+                    onSettings = {
+                        menuOpen = false
+                        settingsOpen = true
+                    },
                     onSizeChanged = { cardSize = it },
                 )
             }
@@ -336,10 +475,86 @@ fun M3LScreen() {
             ) {
                 AppDrawer(
                     theme = selectedTheme,
+                    apps = apps,
+                    useThemedIcons = useThemedIcons,
+                    appInteractionActive = appMenu != null || dragApp != null,
                     drawerState = drawerState,
                     onDismiss = { closeDrawer() },
                     onPullDown = { delta -> drawerState.dispatchRawDelta(delta) },
                     onRelease = { netDragPx -> settleDrawer(netDragPx) },
+                    onAppLongPress = { app, position -> handleAppLongPress(app, position) },
+                    onAppDragStart = { app, position -> handleAppDragStart(app, position) },
+                    onAppDragMove = { position -> handleAppDragMove(position) },
+                    onAppDragEnd = { position -> handleAppDragEnd(position) },
+                )
+            }
+
+            if (appMenu != null) {
+                androidx.compose.foundation.layout.Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.08f))
+                        .clickable(
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() },
+                            onClickLabel = "Close app menu",
+                        ) { appMenu = null },
+                )
+            }
+
+            AnimatedVisibility(
+                visible = appMenu != null,
+                modifier = Modifier.offset {
+                    IntOffset(appCardX.roundToInt(), appCardY.roundToInt())
+                },
+                enter = fadeIn(animationSpec = tween(120)) +
+                    scaleIn(
+                        animationSpec = popupSpring,
+                        initialScale = 0.82f,
+                        transformOrigin = TransformOrigin(1f, 0f),
+                    ),
+                exit = fadeOut(animationSpec = tween(120)) +
+                    scaleOut(
+                        animationSpec = popupSpring,
+                        targetScale = 0.9f,
+                        transformOrigin = TransformOrigin(1f, 0f),
+                    ),
+            ) {
+                appMenu?.let { menuApp ->
+                    AppContextMenu(
+                        app = menuApp,
+                        theme = selectedTheme,
+                        onInfo = {
+                            openAppInfo(context, menuApp.packageName)
+                            appMenu = null
+                        },
+                        onUninstall = {
+                            uninstallApp(context, menuApp.packageName)
+                            appMenu = null
+                        },
+                        onAddToHome = {
+                            addAppToFirstFreeSlot(menuApp)
+                            appMenu = null
+                        },
+                        onSizeChanged = { size -> appMenuSize = size },
+                    )
+                }
+            }
+
+            dragApp?.let { app ->
+                DraggingAppPreview(
+                    app = app,
+                    position = dragPosition,
+                    theme = selectedTheme,
+                    useThemedIcons = useThemedIcons,
+                )
+            }
+
+            if (settingsOpen) {
+                HomeSettingsSheet(
+                    useThemedIcons = useThemedIcons,
+                    onUseThemedIconsChange = { enabled -> setThemedIcons(enabled) },
+                    onDismiss = { settingsOpen = false },
                 )
             }
         }
@@ -474,6 +689,7 @@ private fun HomeContextMenu(
     selectedIndex: Int,
     onSelectTheme: (Int) -> Unit,
     onStub: (String) -> Unit,
+    onSettings: () -> Unit,
     onSizeChanged: (IntSize) -> Unit,
 ) {
     val colorSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
@@ -573,7 +789,7 @@ private fun HomeContextMenu(
                 shape = lastPillShape,
                 rowColor = rowColor,
                 inkColor = inkColor,
-                onClick = { onStub("Home settings") },
+                onClick = onSettings,
             )
         }
     }
