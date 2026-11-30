@@ -39,11 +39,16 @@ internal fun saveThemedIcons(context: Context, enabled: Boolean) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HomeSettingsSheet(
+    theme: WallpaperTheme,
     useThemedIcons: Boolean,
     onUseThemedIconsChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = theme.containerColor,
+        contentColor = theme.inkColor,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -53,6 +58,7 @@ internal fun HomeSettingsSheet(
             Text(
                 text = "Home settings",
                 style = MaterialTheme.typography.headlineSmall,
+                color = theme.inkColor,
             )
 
             Spacer(Modifier.height(24.dp))
@@ -60,13 +66,14 @@ internal fun HomeSettingsSheet(
             Text(
                 text = "Icon pack",
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = theme.accentColor,
             )
 
             Spacer(Modifier.height(8.dp))
 
             IconPackOption(
                 label = "Android system icons",
+                theme = theme,
                 selected = !useThemedIcons,
                 onClick = { onUseThemedIconsChange(false) },
             )
@@ -75,6 +82,7 @@ internal fun HomeSettingsSheet(
 
             IconPackOption(
                 label = "Themed system icons",
+                theme = theme,
                 selected = useThemedIcons,
                 onClick = { onUseThemedIconsChange(true) },
             )
@@ -85,6 +93,7 @@ internal fun HomeSettingsSheet(
 @Composable
 private fun IconPackOption(
     label: String,
+    theme: WallpaperTheme,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -95,9 +104,9 @@ private fun IconPackOption(
             .clip(shape)
             .background(
                 if (selected) {
-                    MaterialTheme.colorScheme.secondaryContainer
+                    theme.accentColor.copy(alpha = 0.14f)
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
+                    theme.rowColor.copy(alpha = 0.55f)
                 },
             )
             .clickable(onClick = onClick)
@@ -107,18 +116,15 @@ private fun IconPackOption(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            color = if (selected) {
-                MaterialTheme.colorScheme.onSecondaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
+            color = theme.inkColor,
             modifier = Modifier.weight(1f),
         )
         RadioButton(
             selected = selected,
             onClick = onClick,
             colors = RadioButtonDefaults.colors(
-                selectedColor = MaterialTheme.colorScheme.primary,
+                selectedColor = theme.accentColor,
+                unselectedColor = theme.inkColor.copy(alpha = 0.4f),
             ),
         )
     }

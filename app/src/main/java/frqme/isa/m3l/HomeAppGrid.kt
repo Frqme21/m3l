@@ -65,25 +65,29 @@ internal fun HomeAppGrid(
     onItemDragEnd: (Offset) -> Unit,
     onBounds: (Rect) -> Unit,
     modifier: Modifier = Modifier,
+    pageOffset: Int = 0,
 ) {
     val appByPackage = remember(apps) { apps.associateBy { it.packageName } }
     val iconBackground = theme.rowColor.toArgb()
     val iconForeground = theme.accentColor.toArgb()
+    // Slot state is global across pages; this grid only renders a single page.
+    val localHoverIndex = hoverIndex - pageOffset
+    val localDragSourceSlot = dragSourceSlot - pageOffset
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .onGloballyPositioned { onBounds(it.boundsInWindow(clipBounds = false)) },
     ) {
-        repeat(4) { row ->
+        repeat(HOME_PAGE_ROWS) { row ->
             Row(modifier = Modifier.fillMaxWidth()) {
-                repeat(4) { col ->
-                    val index = row * 4 + col
+                repeat(HOME_PAGE_COLUMNS) { col ->
+                    val index = row * HOME_PAGE_COLUMNS + col
                     val item = items.getOrNull(index) ?: HomeItem.Empty
                     val highlighted = dropActive &&
-                        index == hoverIndex &&
-                        index != dragSourceSlot
-                    val sourceSlot = dropActive && index == dragSourceSlot
+                        index == localHoverIndex &&
+                        index != localDragSourceSlot
+                    val sourceSlot = dropActive && index == localDragSourceSlot
                     val acceptScale by animateFloatAsState(
                         targetValue = if (highlighted && item !is HomeItem.Empty) 1.14f else 1f,
                         animationSpec = spring(
@@ -144,7 +148,7 @@ internal fun HomeAppGrid(
                                             key = app.packageName,
                                             onClick = { onAppClick(app.packageName) },
                                             onDragStart = { position ->
-                                                onItemDragStart(app, index, position)
+                                                onItemDragStart(app, pageOffset + index, position)
                                             },
                                             onDragMove = onItemDragMove,
                                             onDragEnd = onItemDragEnd,
@@ -168,7 +172,7 @@ internal fun HomeAppGrid(
                                         .onGloballyPositioned {
                                             tileBounds = it.boundsInWindow(clipBounds = false)
                                         },
-                                    onClick = { onFolderClick(item, index, tileBounds) },
+                                    onClick = { onFolderClick(item, pageOffset + index, tileBounds) },
                                 )
                             }
                         }

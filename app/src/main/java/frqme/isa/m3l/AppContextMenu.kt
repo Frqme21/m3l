@@ -39,6 +39,9 @@ internal fun AppContextMenu(
     onInfo: () -> Unit,
     onUninstall: () -> Unit,
     onAddToHome: () -> Unit,
+    dockLabel: String,
+    dockIcon: ImageVector,
+    onDockAction: () -> Unit,
     onSizeChanged: (IntSize) -> Unit,
 ) {
     val colorSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
@@ -107,6 +110,15 @@ internal fun AppContextMenu(
                 inkColor = inkColor,
                 accentColor = accentColor,
                 onClick = onAddToHome,
+            )
+            Spacer(Modifier.height(2.dp))
+            AppMenuRow(
+                label = dockLabel,
+                icon = dockIcon,
+                rowColor = rowColor,
+                inkColor = inkColor,
+                accentColor = accentColor,
+                onClick = onDockAction,
             )
         }
     }

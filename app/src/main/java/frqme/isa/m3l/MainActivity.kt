@@ -43,11 +43,15 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Settings
@@ -60,6 +64,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -141,6 +146,7 @@ internal enum class DrawerValue { Closed, Open }
 @Composable
 fun M3LScreen() {
     val context = LocalContext.current
+    val homeRole = rememberHomeRoleUiState()
     var menuOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var useThemedIcons by remember { mutableStateOf(loadThemedIcons(context)) }
@@ -153,6 +159,17 @@ fun M3LScreen() {
     val apps = remember { loadInstalledApps(context) }
     val hazeState = rememberHazeState()
     var homeItems by remember { mutableStateOf(loadHomeItems(context)) }
+    val pagerState = rememberPagerState(pageCount = { HOME_PAGE_COUNT })
+    var dockItems by remember { mutableStateOf(loadDockItems(context)) }
+    var homeWidget by remember { mutableStateOf(loadHomeWidgetStyle(context)) }
+    var widgetPickerOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(apps) {
+        if (!isDockInitialized(context)) {
+            dockItems = defaultDockItems(apps)
+            saveDockItems(context, dockItems)
+            markDockInitialized(context)
+        }
+    }
     // Seeds the drawer's most-used row before enough launches are recorded.
     val homeAppOrder = remember(homeItems) {
         homeItems.flatMap { item ->
@@ -231,7 +248,7 @@ fun M3LScreen() {
         scope.launch { drawerState.animateTo(target, drawerSnapSpec) }
     }
 
-    fun homeSlotAt(position: Offset): Int? {
+    fun homeSlotAt(position: Offset, page: Int = pagerState.currentPage): Int? {
         val bounds = homeGridBounds
         if (bounds.isEmpty) return null
         // Expand bounds slightly to be more forgiving for drops near edges (~24dp)
@@ -244,12 +261,14 @@ fun M3LScreen() {
         )
         if (position.x < expanded.left || position.x > expanded.right) return null
         if (position.y < expanded.top || position.y > expanded.bottom) return null
-        val cellWidth = expanded.width() / 4f
-        val cellHeight = expanded.height() / 4f
+        val cellWidth = expanded.width() / HOME_PAGE_COLUMNS.toFloat()
+        val cellHeight = expanded.height() / HOME_PAGE_ROWS.toFloat()
         if (cellWidth <= 0f || cellHeight <= 0f) return null
-        val col = ((position.x - expanded.left) / cellWidth).toInt().coerceIn(0, 3)
-        val row = ((position.y - expanded.top) / cellHeight).toInt().coerceIn(0, 3)
-        return row * 4 + col
+        val col = ((position.x - expanded.left) / cellWidth).toInt()
+            .coerceIn(0, HOME_PAGE_COLUMNS - 1)
+        val row = ((position.y - expanded.top) / cellHeight).toInt()
+            .coerceIn(0, HOME_PAGE_ROWS - 1)
+        return page * HOME_PAGE_SLOTS + row * HOME_PAGE_COLUMNS + col
     }
 
     fun updateHome(next: List<HomeItem>) {
@@ -433,6 +452,11 @@ fun M3LScreen() {
 
     val dragActive = dragItem != null
     val hoverIndex = if (dragActive) homeSlotAt(dragPosition) ?: -1 else -1
+    val homeDragSourceSlot = if (dragItem?.source != DragSource.Drawer) {
+        dragItem?.sourceSlot ?: -1
+    } else {
+        -1
+    }
 
     BackHandler(enabled = drawerState.settledValue == DrawerValue.Open &&
         appMenu == null && dragItem == null) { closeDrawer() }
@@ -447,6 +471,23 @@ fun M3LScreen() {
     fun setThemedIcons(enabled: Boolean) {
         useThemedIcons = enabled
         saveThemedIcons(context, enabled)
+    }
+
+    fun toggleDock(app: AppInfo) {
+        val next = dockItems.toMutableList()
+        val current = next.indexOf(app.packageName)
+        if (current >= 0) {
+            next[current] = null
+        } else {
+            val freeSlot = next.indexOfFirst { it == null }
+            if (freeSlot < 0) {
+                scope.launch { snackbarHostState.showSnackbar("Dock is full") }
+                return
+            }
+            next[freeSlot] = app.packageName
+        }
+        dockItems = next
+        saveDockItems(context, next)
     }
 
     fun showStub(label: String) {
@@ -572,32 +613,72 @@ fun M3LScreen() {
                     .hazeSource(state = hazeState),
             ) {
                 Wallpaper(theme = selectedTheme, modifier = Modifier.fillMaxSize())
-                Clock()
-                HomeAppGrid(
-                    items = homeItems,
-                    apps = apps,
+                HomeClockWidget(
+                    style = homeWidget,
                     theme = selectedTheme,
-                    useThemedIcons = useThemedIcons,
-                    dropActive = dragActive,
-                    hoverIndex = hoverIndex,
-                    dragSourceSlot = if (dragItem?.source != DragSource.Drawer) {
-                        dragItem?.sourceSlot ?: -1
-                    } else {
-                        -1
-                    },
-                    onAppClick = { packageName -> launchApp(context, packageName) },
-                    onFolderClick = { _, slot, bounds -> openFolder(slot, bounds) },
-                    onItemDragStart = { app, slot, position ->
-                        startAppDrag(app, DragSource.Home, slot, position)
-                    },
-                    onItemDragMove = { position -> handleAppDragMove(position) },
-                    onItemDragEnd = { position -> handleAppDragEnd(position) },
-                    onBounds = { bounds -> homeGridBounds = bounds },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(top = 44.dp),
+                )
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = !dragActive,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .windowInsetsPadding(WindowInsets.statusBars)
                         .padding(horizontal = 10.dp)
-                        .padding(top = 196.dp),
+                        .padding(top = 288.dp)
+                        .height((HOME_PAGE_ROWS * 88).dp),
+                ) { page ->
+                    HomeAppGrid(
+                        items = homeItems.subList(
+                            page * HOME_PAGE_SLOTS,
+                            (page + 1) * HOME_PAGE_SLOTS,
+                        ),
+                        apps = apps,
+                        theme = selectedTheme,
+                        useThemedIcons = useThemedIcons,
+                        dropActive = dragActive,
+                        hoverIndex = hoverIndex,
+                        dragSourceSlot = homeDragSourceSlot,
+                        onAppClick = { packageName -> launchApp(context, packageName) },
+                        onFolderClick = { _, slot, bounds -> openFolder(slot, bounds) },
+                        onItemDragStart = { app, slot, position ->
+                            startAppDrag(app, DragSource.Home, slot, position)
+                        },
+                        onItemDragMove = { position -> handleAppDragMove(position) },
+                        onItemDragEnd = { position -> handleAppDragEnd(position) },
+                        onBounds = { bounds ->
+                            if (page == pagerState.currentPage) homeGridBounds = bounds
+                        },
+                        pageOffset = page * HOME_PAGE_SLOTS,
+                    )
+                }
+
+                HomePageIndicator(
+                    pageCount = HOME_PAGE_COUNT,
+                    currentPage = pagerState.currentPage,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(bottom = 164.dp),
+                )
+
+                HomeDock(
+                    items = dockItems,
+                    apps = apps,
+                    theme = selectedTheme,
+                    useThemedIcons = useThemedIcons,
+                    onAppClick = { packageName -> launchApp(context, packageName) },
+                    onAppLongPress = { app, position -> handleAppLongPress(app, position) },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 80.dp),
                 )
 
                 HomeSearchPill(
@@ -610,6 +691,19 @@ fun M3LScreen() {
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 16.dp),
                 )
+
+                if (homeRole.showPrompt) {
+                    DefaultLauncherPrompt(
+                        theme = selectedTheme,
+                        onRequest = homeRole.requestDefault,
+                        onDismiss = homeRole.dismissPrompt,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 184.dp),
+                    )
+                }
             }
 
             // Barely-there scrim, interactive only while the menu is open.
@@ -654,6 +748,10 @@ fun M3LScreen() {
                     selectedIndex = selectedThemeIndex,
                     onSelectTheme = { selectedThemeIndex = it },
                     onStub = { label -> showStub(label) },
+                    onWidgets = {
+                        menuOpen = false
+                        widgetPickerOpen = true
+                    },
                     onSettings = {
                         menuOpen = false
                         settingsOpen = true
@@ -847,6 +945,7 @@ fun M3LScreen() {
                     ),
             ) {
                 appMenu?.let { menuApp ->
+                    val inDock = menuApp.packageName in dockItems
                     AppContextMenu(
                         app = menuApp,
                         theme = selectedTheme,
@@ -860,6 +959,12 @@ fun M3LScreen() {
                         },
                         onAddToHome = {
                             addAppToFirstFreeSlot(menuApp)
+                            appMenu = null
+                        },
+                        dockLabel = if (inDock) "Remove from dock" else "Add to dock",
+                        dockIcon = if (inDock) Icons.Outlined.Close else Icons.Filled.Add,
+                        onDockAction = {
+                            toggleDock(menuApp)
                             appMenu = null
                         },
                         onSizeChanged = { size -> appMenuSize = size },
@@ -878,106 +983,27 @@ fun M3LScreen() {
 
             if (settingsOpen) {
                 HomeSettingsSheet(
+                    theme = selectedTheme,
                     useThemedIcons = useThemedIcons,
                     onUseThemedIconsChange = { enabled -> setThemedIcons(enabled) },
                     onDismiss = { settingsOpen = false },
                 )
             }
-        }
-    }
-}
 
-@Composable
-private fun Clock() {
-    val display = rememberClockDisplay()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .padding(top = 56.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                text = display.time,
-                style = TextStyle(
-                    fontFamily = FontFamily.Default,
-                    fontWeight = FontWeight.Light,
-                    fontSize = 96.sp,
-                    letterSpacing = (-4).sp,
-                    color = Color.White,
-                    fontFeatureSettings = "tnum",
-                    shadow = Shadow(
-                        color = Color.Black.copy(alpha = 0.28f),
-                        offset = Offset(0f, 2f),
-                        blurRadius = 18f,
-                    ),
-                ),
-            )
-            if (display.period != null) {
-                Text(
-                    text = display.period.orEmpty(),
-                    modifier = Modifier.padding(start = 8.dp, bottom = 8.dp),
-                    style = TextStyle(
-                        fontFamily = FontFamily.Default,
-                        fontWeight = FontWeight.Light,
-                        fontSize = 28.sp,
-                        color = Color.White.copy(alpha = 0.92f),
-                        shadow = Shadow(
-                            color = Color.Black.copy(alpha = 0.24f),
-                            offset = Offset.Zero,
-                            blurRadius = 12f,
-                        ),
-                    ),
+            if (widgetPickerOpen) {
+                WidgetPickerSheet(
+                    theme = selectedTheme,
+                    selected = homeWidget,
+                    onSelect = { style ->
+                        homeWidget = style
+                        saveHomeWidgetStyle(context, style)
+                        widgetPickerOpen = false
+                    },
+                    onDismiss = { widgetPickerOpen = false },
                 )
             }
         }
-        Text(
-            text = display.date,
-            style = TextStyle(
-                fontFamily = FontFamily.Default,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
-                letterSpacing = 2.sp,
-                color = Color.White.copy(alpha = 0.82f),
-                textAlign = TextAlign.Center,
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.24f),
-                    offset = Offset.Zero,
-                    blurRadius = 10f,
-                ),
-            ),
-        )
     }
-}
-
-@Composable
-private fun rememberClockDisplay(): ClockDisplay {
-    val nowMillis by produceState(initialValue = System.currentTimeMillis()) {
-        while (true) {
-            delay(1000L - System.currentTimeMillis() % 1_000L)
-            value = System.currentTimeMillis()
-        }
-    }
-
-    val locale = Locale.getDefault()
-    val dateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMillis), ZoneId.systemDefault())
-    val is24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
-    val time = DateTimeFormatter
-        .ofPattern(if (is24Hour) "HH:mm" else "h:mm", locale)
-        .format(dateTime)
-    val period = if (is24Hour) {
-        null
-    } else {
-        DateTimeFormatter.ofPattern("a", locale).format(dateTime)
-    }
-    val date = DateTimeFormatter
-        .ofPattern("EEEE, MMM d", locale)
-        .format(dateTime)
-        .uppercase(locale)
-
-    return ClockDisplay(time = time, period = period, date = date)
 }
 
 @Composable
@@ -1015,6 +1041,7 @@ private fun HomeContextMenu(
     selectedIndex: Int,
     onSelectTheme: (Int) -> Unit,
     onStub: (String) -> Unit,
+    onWidgets: () -> Unit,
     onSettings: () -> Unit,
     onSizeChanged: (IntSize) -> Unit,
 ) {
@@ -1097,7 +1124,7 @@ private fun HomeContextMenu(
                 shape = pillShape,
                 rowColor = rowColor,
                 inkColor = inkColor,
-                onClick = { onStub("Widgets") },
+                onClick = onWidgets,
             )
             Spacer(Modifier.height(2.dp))
             MenuPill(
@@ -1273,11 +1300,6 @@ private data class DragItem(
     val origin: Offset = Offset.Zero,
 )
 
-private data class ClockDisplay(
-    val time: String,
-    val period: String?,
-    val date: String,
-)
 
 internal data class WallpaperTheme(
     val name: String,

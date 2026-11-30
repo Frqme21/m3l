@@ -797,6 +797,7 @@ internal fun loadInstalledApps(context: Context): List<AppInfo> {
             )
         }
         .distinctBy { it.packageName }
+        .filterNot { it.packageName == context.packageName }
         .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
         .toList()
 }
