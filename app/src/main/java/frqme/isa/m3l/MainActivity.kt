@@ -16,8 +16,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -93,6 +96,7 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -119,6 +123,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun M3LScreen() {
     var menuOpen by remember { mutableStateOf(false) }
+    var drawerOpen by remember { mutableStateOf(false) }
     var selectedThemeIndex by remember { mutableIntStateOf(0) }
     var touchOffset by remember { mutableStateOf(Offset.Zero) }
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
@@ -137,6 +142,7 @@ fun M3LScreen() {
         label = "scrimAlpha",
     )
 
+    BackHandler(enabled = drawerOpen) { drawerOpen = false }
     BackHandler(enabled = menuOpen) { menuOpen = false }
 
     fun showStub(label: String) {
@@ -191,24 +197,45 @@ fun M3LScreen() {
                 dampingRatio = 0.78f,
                 stiffness = Spring.StiffnessMediumLow,
             )
+            val drawerSpring = spring<IntOffset>(
+                dampingRatio = 0.82f,
+                stiffness = Spring.StiffnessMediumLow,
+            )
 
-            // Home canvas: long-press (or tap) captures the exact touch coordinate.
+            // Home canvas: hold only opens the customization menu; swipe up opens the drawer.
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(menuOpen) {
-                        if (!menuOpen) {
+                    .pointerInput(menuOpen, drawerOpen) {
+                        if (!menuOpen && !drawerOpen) {
                             detectTapGestures(
                                 onLongPress = { offset ->
                                     touchOffset = offset
                                     hapticFeedback.performHapticFeedback(
                                         HapticFeedbackType.LongPress,
                                     )
+                                    drawerOpen = false
                                     menuOpen = true
                                 },
-                                onTap = { offset ->
-                                    touchOffset = offset
-                                    menuOpen = true
+                            )
+                        }
+                    }
+                    .pointerInput(menuOpen, drawerOpen) {
+                        if (!menuOpen && !drawerOpen) {
+                            var upwardDrag = 0f
+                            detectDragGestures(
+                                onDragStart = { upwardDrag = 0f },
+                                onDrag = { change, dragAmount ->
+                                    if (dragAmount.y < 0f &&
+                                        abs(dragAmount.y) > abs(dragAmount.x)
+                                    ) {
+                                        upwardDrag += -dragAmount.y
+                                        if (upwardDrag > with(density) { 64.dp.toPx() }) {
+                                            change.consume()
+                                            menuOpen = false
+                                            drawerOpen = true
+                                        }
+                                    }
                                 },
                             )
                         }
@@ -262,6 +289,14 @@ fun M3LScreen() {
                     onStub = { label -> showStub(label) },
                     onSizeChanged = { cardSize = it },
                 )
+            }
+
+            AnimatedVisibility(
+                visible = drawerOpen,
+                enter = slideInVertically(animationSpec = drawerSpring) { it },
+                exit = slideOutVertically(animationSpec = drawerSpring) { it },
+            ) {
+                AppDrawer(onDismiss = { drawerOpen = false })
             }
         }
     }
