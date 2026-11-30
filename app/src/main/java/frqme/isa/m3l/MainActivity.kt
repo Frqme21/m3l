@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Widgets
@@ -61,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -77,6 +79,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -84,6 +87,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -99,6 +104,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import frqme.isa.m3l.ui.theme.AppTheme
 import java.time.Instant
 import java.time.LocalDateTime
@@ -143,8 +150,10 @@ fun M3LScreen() {
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
 
     val apps = remember { loadInstalledApps(context) }
+    val hazeState = rememberHazeState()
     var homeItems by remember { mutableStateOf(loadHomeItems(context)) }
     var homeGridBounds by remember { mutableStateOf(Rect.Zero) }
+    var removeTargetBounds by remember { mutableStateOf(Rect.Zero) }
 
     var openFolderSlot by remember { mutableIntStateOf(-1) }
     var folderOpen by remember { mutableStateOf(false) }
@@ -254,6 +263,19 @@ fun M3LScreen() {
         }
     }
 
+    fun removeFromHome(drag: DragItem) {
+        val next = homeItems.toMutableList()
+        when (drag.source) {
+            DragSource.Home -> if (next.getOrNull(drag.sourceSlot) is HomeItem.App) {
+                next[drag.sourceSlot] = HomeItem.Empty
+            }
+            DragSource.Folder -> removeFromFolder(next, drag.sourceSlot, drag.app.packageName)
+            DragSource.Drawer -> return
+        }
+        updateHome(next)
+        scope.launch { snackbarHostState.showSnackbar("${drag.app.label} removed") }
+    }
+
     fun placeAppOnHome(app: AppInfo, index: Int): Boolean {
         if (index !in 0 until HOME_SLOTS) return false
         val next = homeItems.toMutableList()
@@ -361,6 +383,15 @@ fun M3LScreen() {
         closeDrawer()
 
         if (drag == null) return
+        // Dropping on the remove target deletes the icon from the home layout.
+        val removePadding = with(density) { 20.dp.toPx() }
+        if (drag.source != DragSource.Drawer &&
+            removeTargetBounds.inflate(removePadding).contains(position)
+        ) {
+            removeFromHome(drag)
+            if (drag.source == DragSource.Folder) closeFolder()
+            return
+        }
         // A folder icon only leaves its folder once the drag actually travels;
         // releasing in place just closes the folder again.
         val moved = (position - drag.origin).getDistance()
@@ -478,6 +509,15 @@ fun M3LScreen() {
             }
             SideEffect { drawerState.updateAnchors(drawerAnchors) }
 
+            // Stop capturing the home screen for blur once the drawer is
+            // effectively off-screen.
+            val drawerHazeActive by remember(drawerTravelPx) {
+                derivedStateOf {
+                    val offset = drawerState.offset
+                    offset.isNaN() || offset < drawerTravelPx * 0.92f
+                }
+            }
+
             // Home canvas: hold opens the menu; an upward drag pulls the drawer with the finger.
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier
@@ -505,7 +545,8 @@ fun M3LScreen() {
                             !dragActive &&
                             drawerState.settledValue == DrawerValue.Closed,
                         flingBehavior = drawerFlingBehavior,
-                    ),
+                    )
+                    .hazeSource(state = hazeState),
             ) {
                 Wallpaper(theme = selectedTheme, modifier = Modifier.fillMaxSize())
                 Clock()
@@ -606,6 +647,8 @@ fun M3LScreen() {
                     useThemedIcons = useThemedIcons,
                     appInteractionActive = appMenu != null || dragItem != null,
                     drawerState = drawerState,
+                    hazeState = hazeState,
+                    hazeActive = drawerHazeActive,
                     onDismiss = { closeDrawer() },
                     onPullDown = { delta -> drawerState.dispatchRawDelta(delta) },
                     onRelease = { netDragPx -> settleDrawer(netDragPx) },
@@ -703,6 +746,37 @@ fun M3LScreen() {
                         onItemDragEnd = { position -> handleAppDragEnd(position) },
                     )
                 }
+            }
+
+            val canRemove = dragActive && dragItem?.source != DragSource.Drawer
+            val removeTargetPad = with(density) { 20.dp.toPx() }
+            val removeHovered = canRemove &&
+                removeTargetBounds.inflate(removeTargetPad).contains(dragPosition)
+
+            AnimatedVisibility(
+                visible = canRemove,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 10.dp),
+                enter = fadeIn(animationSpec = tween(120)) +
+                    scaleIn(
+                        animationSpec = popupSpring,
+                        initialScale = 0.8f,
+                    ),
+                exit = fadeOut(animationSpec = tween(100)) +
+                    scaleOut(
+                        animationSpec = popupSpring,
+                        targetScale = 0.9f,
+                    ),
+            ) {
+                RemoveTarget(
+                    theme = selectedTheme,
+                    active = removeHovered,
+                    modifier = Modifier.onGloballyPositioned { coordinates ->
+                        removeTargetBounds = coordinates.boundsInWindow(clipBounds = false)
+                    },
+                )
             }
 
             if (appMenu != null) {
@@ -1099,6 +1173,58 @@ private fun MenuPill(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+@Composable
+private fun RemoveTarget(
+    theme: WallpaperTheme,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colorSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
+    val containerColor by animateColorAsState(
+        targetValue = if (active) Color(0xFFB3261E) else theme.inkColor.copy(alpha = 0.88f),
+        animationSpec = colorSpec,
+        label = "removeTargetColor",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (active) 1.08f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.6f,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "removeTargetScale",
+    )
+
+    Surface(
+        modifier = modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        },
+        shape = CircleShape,
+        color = containerColor,
+        shadowElevation = 10.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .height(48.dp)
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Delete,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Remove",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+            )
+        }
     }
 }
 

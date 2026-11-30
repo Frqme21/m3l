@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="12dp"
+    android:height="17.18dp"
+    android:viewportWidth="300"
+    android:viewportHeight="429.48716">
+    <group
+        android:translateX="-325.45196"
+        android:translateY="-141.38025">
+        <group
+            android:scaleX="25.816883"
+            android:scaleY="-25.816883"
+            android:translateX="-16209.975"
+            android:translateY="6521.6873">
+            <group
+                android:translateX="646.3034"
+                android:translateY="236.3789">
+                <path
+                    android:fillColor="#4285F4"
+                    android:pathData="M 0,0 C 1.364,0 2.461,1.106 2.461,2.469 L 2.469,8.231 C 2.469,9.596 1.364,10.7 0,10.7 C -1.363,10.7 -2.469,9.596 -2.469,8.231 L -2.469,2.469 C -2.469,1.106 -1.363,0 0,0 Z" />
+            </group>
+            <group
+                android:translateX="645.4803"
+                android:translateY="233.1492">
+                <path
+                    android:fillColor="#34A853"
+                    android:pathData="M 0,0 L 0,0 L 0,-2.59 L 1.646,0 L 0,2.562 C 1.378,-0.066 1.107,-0.064 0.828,-0.064 C 0.547,-0.064 0.271,-0.039 0,0 Z" />
+            </group>
+            <group
+                android:translateX="643.3809"
+                android:translateY="235.9115">
+                <path
+                    android:fillColor="#FBBC05"
+                    android:pathData="M 0,0 c -0.735,0.742 -1.191,1.652 -1.191,2.878 l -1.643,0 c 0,-1.646 0.644,-2.999 1.685,-4.041 l 0.012,0.011 c -0.004,0.004 -0.008,0.007 -0.012,0.011 L 0,0 Z" />
+            </group>
+            <group
+                android:translateX="650.4081"
+                android:translateY="238.79">
+                <path
+                    android:fillColor="#EA4335"
+                    android:pathData="M 0,0 c 0,-2.058 -1.829,-4.086 -4.102,-4.086 c -1.137,0 -2.166,0.476 -2.911,1.222 L -7.027,-2.878 L -8.176,-4.02 c 0.004,-0.003 0.008,-0.007 0.012,-0.01 c 0.857,-0.854 1.982,-1.429 3.236,-1.611 c 0.272,-0.039 0.547,-0.064 0.828,-0.064 c 0.28,0 0.55,-0.002 0.818,0.036 C -0.491,-5.27 1.643,-2.881 1.643,0 L 0,0 Z" />
+            </group>
+        </group>
+    </group>
+</vector>

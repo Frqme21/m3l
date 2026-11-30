@@ -7,7 +7,9 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.provider.Settings
+import android.speech.RecognizerIntent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,21 +30,23 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,9 +56,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -67,10 +75,17 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import kotlin.math.abs
 
 @Composable
@@ -80,6 +95,8 @@ internal fun AppDrawer(
     useThemedIcons: Boolean,
     appInteractionActive: Boolean,
     drawerState: AnchoredDraggableState<DrawerValue>,
+    hazeState: HazeState,
+    hazeActive: Boolean,
     onDismiss: () -> Unit,
     onPullDown: (Float) -> Float,
     onRelease: (Float) -> Unit,
@@ -135,11 +152,33 @@ internal fun AppDrawer(
         WindowInsets.navigationBars.getBottom(density).toDp()
     }
 
+    val drawerShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val hazeStyle = remember(theme, drawerColor) {
+        HazeStyle(
+            backgroundColor = drawerColor.copy(alpha = 0.82f),
+            tint = HazeTint(drawerColor.copy(alpha = 0.72f)),
+            blurRadius = 14.dp,
+            fallbackTint = HazeTint(drawerColor),
+        )
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = statusBarGap),
-        color = drawerColor,
+            .padding(top = statusBarGap)
+            .clip(drawerShape)
+            .then(
+                if (hazeActive) {
+                    Modifier.hazeEffect(
+                        state = hazeState,
+                        style = hazeStyle,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
+        shape = drawerShape,
+        color = if (hazeActive) Color.Transparent else drawerColor,
         tonalElevation = 0.dp,
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -173,54 +212,17 @@ internal fun AppDrawer(
                 )
             }
 
-            TextField(
-                value = query,
-                onValueChange = { query = it },
+            GoogleSearchBar(
+                query = query,
+                onQueryChange = { query = it },
+                onVoiceSearch = { launchVoiceSearch(context) },
+                onLens = { launchGoogleLens(context) },
+                containerColor = fieldColor,
+                contentColor = inkColor,
+                accentColor = accentColor,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = null,
-                    )
-                },
-                placeholder = { Text(text = "Search apps") },
-                trailingIcon = if (query.isEmpty()) {
-                    null
-                } else {
-                    {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear search",
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = MaterialTheme.shapes.extraLarge,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = fieldColor,
-                    unfocusedContainerColor = fieldColor,
-                    disabledContainerColor = fieldColor,
-                    focusedTextColor = inkColor,
-                    unfocusedTextColor = inkColor,
-                    disabledTextColor = inkColor.copy(alpha = 0.5f),
-                    cursorColor = accentColor,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                    focusedLeadingIconColor = accentColor,
-                    unfocusedLeadingIconColor = accentColor,
-                    disabledLeadingIconColor = accentColor.copy(alpha = 0.5f),
-                    focusedTrailingIconColor = accentColor,
-                    unfocusedTrailingIconColor = accentColor,
-                    disabledTrailingIconColor = accentColor.copy(alpha = 0.5f),
-                    focusedPlaceholderColor = inkColor.copy(alpha = 0.62f),
-                    unfocusedPlaceholderColor = inkColor.copy(alpha = 0.62f),
-                    disabledPlaceholderColor = inkColor.copy(alpha = 0.4f),
-                ),
             )
 
             Spacer(Modifier.height(12.dp))
@@ -450,6 +452,139 @@ private fun AppTile(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/**
+ * Material 3 search pill with a Google accent: the multicolor Google G leads a
+ * themed app filter, with mic and Lens actions on the trailing side.
+ */
+@Composable
+private fun GoogleSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onVoiceSearch: () -> Unit,
+    onLens: () -> Unit,
+    containerColor: Color,
+    contentColor: Color,
+    accentColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val iconColor = contentColor.copy(alpha = 0.7f)
+
+    Surface(
+        modifier = modifier
+            .height(56.dp)
+            .clickable(onClickLabel = "Search apps") {
+                focusRequester.requestFocus()
+            },
+        shape = CircleShape,
+        color = containerColor,
+        border = BorderStroke(1.dp, contentColor.copy(alpha = 0.08f)),
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 16.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_google_g),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = contentColor,
+                ),
+                cursorBrush = SolidColor(accentColor),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = { focusManager.clearFocus() },
+                ),
+                decorationBox = { innerTextField ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Search apps",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = contentColor.copy(alpha = 0.5f),
+                                maxLines = 1,
+                            )
+                        }
+                        innerTextField()
+                    }
+                },
+            )
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Clear search",
+                        tint = iconColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            IconButton(
+                onClick = onVoiceSearch,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_google_mic),
+                    contentDescription = "Voice search",
+                    tint = iconColor,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(
+                onClick = onLens,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_google_lens),
+                    contentDescription = "Search with Google Lens",
+                    tint = iconColor,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+
+@Suppress("DEPRECATION")
+internal fun launchVoiceSearch(context: Context) {
+    val intent = Intent(RecognizerIntent.ACTION_WEB_SEARCH)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+        .onFailure { launchWebSearch(context) }
+}
+
+internal fun launchGoogleLens(context: Context) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com/"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+}
+
+private fun launchWebSearch(context: Context) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
 }
 
 internal data class AppInfo(
