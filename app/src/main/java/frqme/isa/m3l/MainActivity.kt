@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -142,14 +143,19 @@ fun M3LScreen() {
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
 
     val apps = remember { loadInstalledApps(context) }
-    var homeSlots by remember { mutableStateOf(loadHomeApps(context)) }
+    var homeItems by remember { mutableStateOf(loadHomeItems(context)) }
     var homeGridBounds by remember { mutableStateOf(Rect.Zero) }
+
+    var openFolderSlot by remember { mutableIntStateOf(-1) }
+    var folderOpen by remember { mutableStateOf(false) }
+    var folderIconRect by remember { mutableStateOf(Rect.Zero) }
+    val folderTransition = remember { MutableTransitionState(false) }
 
     var appMenu by remember { mutableStateOf<AppInfo?>(null) }
     var appMenuTouch by remember { mutableStateOf(Offset.Zero) }
     var appMenuSize by remember { mutableStateOf(IntSize.Zero) }
 
-    var dragApp by remember { mutableStateOf<AppInfo?>(null) }
+    var dragItem by remember { mutableStateOf<DragItem?>(null) }
     var dragPosition by remember { mutableStateOf(Offset.Zero) }
 
     val selectedTheme = WallpaperThemes[selectedThemeIndex]
@@ -214,18 +220,105 @@ fun M3LScreen() {
         return row * 4 + col
     }
 
+    fun updateHome(next: List<HomeItem>) {
+        homeItems = next
+        saveHomeItems(context, next)
+    }
+
+    fun closeFolder() {
+        folderOpen = false
+        folderTransition.targetState = false
+    }
+
+    fun openFolder(slot: Int, bounds: Rect) {
+        openFolderSlot = slot
+        folderIconRect = bounds
+        folderOpen = true
+        folderTransition.targetState = true
+    }
+
+    fun renameFolder(slot: Int, name: String) {
+        val next = homeItems.toMutableList()
+        val folder = next.getOrNull(slot) as? HomeItem.Folder ?: return
+        next[slot] = folder.copy(name = name.ifBlank { DEFAULT_FOLDER_NAME })
+        updateHome(next)
+    }
+
+    fun removeFromFolder(items: MutableList<HomeItem>, slot: Int, packageName: String) {
+        val folder = items.getOrNull(slot) as? HomeItem.Folder ?: return
+        val remaining = folder.packageNames.filterNot { it == packageName }
+        items[slot] = when (remaining.size) {
+            0 -> HomeItem.Empty
+            1 -> HomeItem.App(remaining.first())
+            else -> folder.copy(packageNames = remaining)
+        }
+    }
+
     fun placeAppOnHome(app: AppInfo, index: Int): Boolean {
         if (index !in 0 until HOME_SLOTS) return false
-        val nextSlots = homeSlots.toMutableList()
-        while (nextSlots.size < HOME_SLOTS) nextSlots += ""
-        nextSlots[index] = app.packageName
-        homeSlots = nextSlots
-        saveHomeApps(context, nextSlots)
+        val next = homeItems.toMutableList()
+        when (val target = next.getOrNull(index)) {
+            is HomeItem.Folder -> next[index] = target.adding(app.packageName)
+            is HomeItem.App -> next[index] = HomeItem.Folder(
+                name = DEFAULT_FOLDER_NAME,
+                packageNames = listOf(target.packageName, app.packageName),
+            )
+            else -> next[index] = HomeItem.App(app.packageName)
+        }
+        updateHome(next)
         return true
     }
 
+    // Returns a snackbar message when the drop changed anything worth noting.
+    fun dropOnHome(drag: DragItem, target: Int): String? {
+        if (target !in 0 until HOME_SLOTS) return null
+        // Dropping back onto the slot it came from is a no-op.
+        if (drag.source != DragSource.Drawer && drag.sourceSlot == target) return null
+
+        val next = homeItems.toMutableList()
+        when (drag.source) {
+            DragSource.Home -> if (next.getOrNull(drag.sourceSlot) is HomeItem.App) {
+                next[drag.sourceSlot] = HomeItem.Empty
+            }
+            DragSource.Folder -> removeFromFolder(next, drag.sourceSlot, drag.app.packageName)
+            DragSource.Drawer -> Unit
+        }
+
+        val targetItem = next.getOrNull(target) ?: return null
+        var message: String? = null
+        when (targetItem) {
+            HomeItem.Empty -> next[target] = HomeItem.App(drag.app.packageName)
+            is HomeItem.App -> {
+                if (targetItem.packageName == drag.app.packageName) {
+                    // Same app already there; from home it is just a move.
+                    if (drag.source == DragSource.Home) return null
+                } else {
+                    next[target] = HomeItem.Folder(
+                        name = DEFAULT_FOLDER_NAME,
+                        packageNames = listOf(
+                            targetItem.packageName,
+                            drag.app.packageName,
+                        ),
+                    )
+                    message = "Folder created"
+                }
+            }
+            is HomeItem.Folder -> {
+                if (drag.app.packageName !in targetItem.packageNames) {
+                    next[target] = targetItem.adding(drag.app.packageName)
+                    message = "${drag.app.label} added to ${targetItem.name}"
+                }
+            }
+        }
+        if (message == null && drag.source == DragSource.Drawer) {
+            message = "${drag.app.label} added to home"
+        }
+        updateHome(next)
+        return message
+    }
+
     fun addAppToFirstFreeSlot(app: AppInfo) {
-        val index = homeSlots.indexOfFirst { it.isEmpty() }
+        val index = homeItems.indexOfFirst { it is HomeItem.Empty }
         if (index < 0) {
             scope.launch { snackbarHostState.showSnackbar("Home grid is full") }
             return
@@ -242,13 +335,19 @@ fun M3LScreen() {
         appMenuSize = IntSize.Zero
     }
 
-    fun handleAppDragStart(app: AppInfo, position: Offset) {
+    fun startAppDrag(app: AppInfo, source: DragSource, sourceSlot: Int, position: Offset) {
         appMenu = null
-        dragApp = app
+        dragItem = DragItem(
+            app = app,
+            source = source,
+            sourceSlot = sourceSlot,
+            origin = position,
+        )
         dragPosition = position
-        // Once the icon starts moving, the drawer gets out of the way so the
-        // home grid is immediately available as a drop target.
-        closeDrawer()
+        // The drawer gets out of the way so the home grid is a drop target. A
+        // folder stays composed while an icon is dragged out of it, so the
+        // gesture keeps receiving events; it just fades out of sight.
+        if (source == DragSource.Drawer) closeDrawer()
     }
 
     fun handleAppDragMove(position: Offset) {
@@ -256,25 +355,38 @@ fun M3LScreen() {
     }
 
     fun handleAppDragEnd(position: Offset) {
-        val app = dragApp
-        dragApp = null
+        val drag = dragItem
+        dragItem = null
         dragPosition = Offset.Zero
-
-        val slot = homeSlotAt(position)
-        if (app != null && slot != null && placeAppOnHome(app, slot)) {
-            scope.launch { snackbarHostState.showSnackbar("${app.label} added to home") }
-        }
         closeDrawer()
+
+        if (drag == null) return
+        // A folder icon only leaves its folder once the drag actually travels;
+        // releasing in place just closes the folder again.
+        val moved = (position - drag.origin).getDistance()
+        val traveledEnough = drag.source != DragSource.Folder ||
+            moved > with(density) { 48.dp.toPx() }
+        val slot = if (traveledEnough) homeSlotAt(position) else null
+        val message = if (slot != null) dropOnHome(drag, slot) else null
+        // Releasing an icon back over its own folder keeps the folder open.
+        val returnedToFolder = drag.source == DragSource.Folder &&
+            (!traveledEnough || slot == null || slot == drag.sourceSlot)
+        if (drag.source == DragSource.Folder && !returnedToFolder) closeFolder()
+        if (message != null) {
+            scope.launch { snackbarHostState.showSnackbar(message) }
+        }
     }
 
-    val hoverIndex = if (dragApp != null) homeSlotAt(dragPosition) ?: -1 else -1
+    val dragActive = dragItem != null
+    val hoverIndex = if (dragActive) homeSlotAt(dragPosition) ?: -1 else -1
 
     BackHandler(enabled = drawerState.settledValue == DrawerValue.Open &&
-        appMenu == null && dragApp == null) { closeDrawer() }
+        appMenu == null && dragItem == null) { closeDrawer() }
     BackHandler(enabled = menuOpen) { menuOpen = false }
     BackHandler(enabled = appMenu != null) { appMenu = null }
-    BackHandler(enabled = dragApp != null) {
-        dragApp = null
+    BackHandler(enabled = folderOpen) { closeFolder() }
+    BackHandler(enabled = dragItem != null) {
+        dragItem = null
         closeDrawer()
     }
 
@@ -370,8 +482,11 @@ fun M3LScreen() {
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(menuOpen, drawerState.settledValue) {
-                        if (!menuOpen && drawerState.settledValue == DrawerValue.Closed) {
+                    .pointerInput(menuOpen, drawerState.settledValue, dragActive) {
+                        if (!menuOpen &&
+                            !dragActive &&
+                            drawerState.settledValue == DrawerValue.Closed
+                        ) {
                             detectTapGestures(
                                 onLongPress = { offset ->
                                     touchOffset = offset
@@ -387,6 +502,7 @@ fun M3LScreen() {
                         state = drawerState,
                         orientation = Orientation.Vertical,
                         enabled = !menuOpen &&
+                            !dragActive &&
                             drawerState.settledValue == DrawerValue.Closed,
                         flingBehavior = drawerFlingBehavior,
                     ),
@@ -394,13 +510,24 @@ fun M3LScreen() {
                 Wallpaper(theme = selectedTheme, modifier = Modifier.fillMaxSize())
                 Clock()
                 HomeAppGrid(
-                    slots = homeSlots,
+                    items = homeItems,
                     apps = apps,
                     theme = selectedTheme,
                     useThemedIcons = useThemedIcons,
-                    dropActive = dragApp != null,
+                    dropActive = dragActive,
                     hoverIndex = hoverIndex,
+                    dragSourceSlot = if (dragItem?.source != DragSource.Drawer) {
+                        dragItem?.sourceSlot ?: -1
+                    } else {
+                        -1
+                    },
                     onAppClick = { packageName -> launchApp(context, packageName) },
+                    onFolderClick = { _, slot, bounds -> openFolder(slot, bounds) },
+                    onItemDragStart = { app, slot, position ->
+                        startAppDrag(app, DragSource.Home, slot, position)
+                    },
+                    onItemDragMove = { position -> handleAppDragMove(position) },
+                    onItemDragEnd = { position -> handleAppDragEnd(position) },
                     onBounds = { bounds -> homeGridBounds = bounds },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -477,16 +604,105 @@ fun M3LScreen() {
                     theme = selectedTheme,
                     apps = apps,
                     useThemedIcons = useThemedIcons,
-                    appInteractionActive = appMenu != null || dragApp != null,
+                    appInteractionActive = appMenu != null || dragItem != null,
                     drawerState = drawerState,
                     onDismiss = { closeDrawer() },
                     onPullDown = { delta -> drawerState.dispatchRawDelta(delta) },
                     onRelease = { netDragPx -> settleDrawer(netDragPx) },
                     onAppLongPress = { app, position -> handleAppLongPress(app, position) },
-                    onAppDragStart = { app, position -> handleAppDragStart(app, position) },
+                    onAppDragStart = { app, position ->
+                        startAppDrag(app, DragSource.Drawer, -1, position)
+                    },
                     onAppDragMove = { position -> handleAppDragMove(position) },
                     onAppDragEnd = { position -> handleAppDragEnd(position) },
                 )
+            }
+
+            val openFolderItem = if (folderOpen || folderTransition.currentState) {
+                homeItems.getOrNull(openFolderSlot) as? HomeItem.Folder
+            } else {
+                null
+            }
+            val folderOrigin = TransformOrigin(
+                if (constraints.maxWidth > 0) {
+                    (folderIconRect.center.x / constraints.maxWidth).coerceIn(0f, 1f)
+                } else {
+                    0.5f
+                },
+                if (constraints.maxHeight > 0) {
+                    (folderIconRect.center.y / constraints.maxHeight).coerceIn(0f, 1f)
+                } else {
+                    0.5f
+                },
+            )
+            val folderPanelWidth = with(density) {
+                (if (homeGridBounds.width > 0f) homeGridBounds.width.toDp() else 360.dp)
+                    .coerceIn(280.dp, 420.dp)
+            }
+            val folderScrimAlpha by animateFloatAsState(
+                targetValue = if (folderOpen && dragItem?.source != DragSource.Folder) {
+                    0.46f
+                } else {
+                    0f
+                },
+                animationSpec = tween(160),
+                label = "folderScrim",
+            )
+
+            // Folder scrim. Kept in the layout so it can fade out with the panel;
+            // only interactive while the folder is actually open.
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = folderScrimAlpha))
+                    .then(
+                        if (folderOpen) {
+                            Modifier.clickable(
+                                indication = null,
+                                interactionSource = remember { MutableInteractionSource() },
+                                onClickLabel = "Close folder",
+                            ) { closeFolder() }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            )
+
+            // The folder panel scales out of the folder icon, like Launcher3's folder.
+            AnimatedVisibility(
+                visibleState = folderTransition,
+                modifier = Modifier.fillMaxSize(),
+                enter = fadeIn(animationSpec = tween(120)) +
+                    scaleIn(
+                        animationSpec = popupSpring,
+                        initialScale = 0.22f,
+                        transformOrigin = folderOrigin,
+                    ),
+                exit = fadeOut(animationSpec = tween(140)) +
+                    scaleOut(
+                        animationSpec = popupSpring,
+                        targetScale = 0.22f,
+                        transformOrigin = folderOrigin,
+                    ),
+            ) {
+                openFolderItem?.let { folder ->
+                    FolderPanel(
+                        folder = folder,
+                        apps = apps,
+                        theme = selectedTheme,
+                        useThemedIcons = useThemedIcons,
+                        panelWidth = folderPanelWidth,
+                        iconCenter = folderIconRect.center,
+                        hidden = dragItem?.source == DragSource.Folder,
+                        onAppClick = { packageName -> launchApp(context, packageName) },
+                        onRename = { name -> renameFolder(openFolderSlot, name) },
+                        onItemDragStart = { app, position ->
+                            startAppDrag(app, DragSource.Folder, openFolderSlot, position)
+                        },
+                        onItemDragMove = { position -> handleAppDragMove(position) },
+                        onItemDragEnd = { position -> handleAppDragEnd(position) },
+                    )
+                }
             }
 
             if (appMenu != null) {
@@ -541,9 +757,9 @@ fun M3LScreen() {
                 }
             }
 
-            dragApp?.let { app ->
+            dragItem?.let { drag ->
                 DraggingAppPreview(
-                    app = app,
+                    app = drag.app,
                     position = dragPosition,
                     theme = selectedTheme,
                     useThemedIcons = useThemedIcons,
@@ -885,6 +1101,15 @@ private fun MenuPill(
         )
     }
 }
+
+private enum class DragSource { Drawer, Home, Folder }
+
+private data class DragItem(
+    val app: AppInfo,
+    val source: DragSource,
+    val sourceSlot: Int = -1,
+    val origin: Offset = Offset.Zero,
+)
 
 private data class ClockDisplay(
     val time: String,

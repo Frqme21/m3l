@@ -1,8 +1,13 @@
 package frqme.isa.m3l
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,23 +15,34 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,13 +51,18 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun HomeAppGrid(
-    slots: List<String>,
+    items: List<HomeItem>,
     apps: List<AppInfo>,
     theme: WallpaperTheme,
     useThemedIcons: Boolean,
     dropActive: Boolean,
     hoverIndex: Int,
+    dragSourceSlot: Int,
     onAppClick: (String) -> Unit,
+    onFolderClick: (HomeItem.Folder, Int, Rect) -> Unit,
+    onItemDragStart: (AppInfo, Int, Offset) -> Unit,
+    onItemDragMove: (Offset) -> Unit,
+    onItemDragEnd: (Offset) -> Unit,
     onBounds: (Rect) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -58,9 +79,19 @@ internal fun HomeAppGrid(
             Row(modifier = Modifier.fillMaxWidth()) {
                 repeat(4) { col ->
                     val index = row * 4 + col
-                    val packageName = slots.getOrNull(index).orEmpty()
-                    val app = appByPackage[packageName]
-                    val highlighted = dropActive && index == hoverIndex
+                    val item = items.getOrNull(index) ?: HomeItem.Empty
+                    val highlighted = dropActive &&
+                        index == hoverIndex &&
+                        index != dragSourceSlot
+                    val sourceSlot = dropActive && index == dragSourceSlot
+                    val acceptScale by animateFloatAsState(
+                        targetValue = if (highlighted && item !is HomeItem.Empty) 1.14f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.6f,
+                            stiffness = Spring.StiffnessMediumLow,
+                        ),
+                        label = "acceptScale",
+                    )
 
                     Box(
                         modifier = Modifier
@@ -74,38 +105,70 @@ internal fun HomeAppGrid(
                                 } else {
                                     Modifier
                                 },
-                            ),
+                            )
+                            .alpha(if (sourceSlot) 0.25f else 1f),
                         contentAlignment = Alignment.TopCenter,
                     ) {
-                        when {
-                            app != null -> {
-                                val icon = remember(app.icon, useThemedIcons, iconBackground, iconForeground) {
-                                    if (useThemedIcons) {
-                                        app.icon.asThemedIcon(iconBackground, iconForeground)
-                                    } else {
-                                        app.icon
-                                    }
+                        when (item) {
+                            HomeItem.Empty -> {
+                                if (dropActive) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp, 68.dp)
+                                            .clip(RoundedCornerShape(18.dp))
+                                            .background(
+                                                if (highlighted) {
+                                                    theme.accentColor.copy(alpha = 0.42f)
+                                                } else {
+                                                    theme.rowColor.copy(alpha = 0.22f)
+                                                },
+                                            ),
+                                    )
                                 }
-                                HomeAppTile(
-                                    app = app,
-                                    icon = icon,
-                                    inkColor = theme.inkColor,
-                                    onClick = { onAppClick(app.packageName) },
-                                )
                             }
 
-                            dropActive -> {
-                                Box(
-                                    modifier = Modifier
-                                        .size(64.dp, 68.dp)
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(
-                                            if (highlighted) {
-                                                theme.accentColor.copy(alpha = 0.42f)
-                                            } else {
-                                                theme.rowColor.copy(alpha = 0.22f)
+                            is HomeItem.App -> {
+                                val app = appByPackage[item.packageName]
+                                if (app != null) {
+                                    HomeAppTile(
+                                        app = app,
+                                        useThemedIcons = useThemedIcons,
+                                        iconBackground = iconBackground,
+                                        iconForeground = iconForeground,
+                                        inkColor = theme.inkColor,
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = acceptScale
+                                            scaleY = acceptScale
+                                        },
+                                        gesture = rememberAppIconGesture(
+                                            key = app.packageName,
+                                            onClick = { onAppClick(app.packageName) },
+                                            onDragStart = { position ->
+                                                onItemDragStart(app, index, position)
                                             },
+                                            onDragMove = onItemDragMove,
+                                            onDragEnd = onItemDragEnd,
                                         ),
+                                    )
+                                }
+                            }
+
+                            is HomeItem.Folder -> {
+                                var tileBounds by remember { mutableStateOf(Rect.Zero) }
+                                FolderTile(
+                                    folder = item,
+                                    appByPackage = appByPackage,
+                                    theme = theme,
+                                    useThemedIcons = useThemedIcons,
+                                    modifier = Modifier
+                                        .graphicsLayer {
+                                            scaleX = acceptScale
+                                            scaleY = acceptScale
+                                        }
+                                        .onGloballyPositioned {
+                                            tileBounds = it.boundsInWindow(clipBounds = false)
+                                        },
+                                    onClick = { onFolderClick(item, index, tileBounds) },
                                 )
                             }
                         }
@@ -116,22 +179,101 @@ internal fun HomeAppGrid(
     }
 }
 
+/**
+ * Tap launches, holding past the long-press timeout lifts the icon into a drag.
+ * Positions are reported in window coordinates so the overlay preview can follow
+ * the finger across the whole screen.
+ */
+@Composable
+internal fun rememberAppIconGesture(
+    key: Any?,
+    onClick: () -> Unit,
+    onDragStart: (Offset) -> Unit,
+    onDragMove: (Offset) -> Unit,
+    onDragEnd: (Offset) -> Unit,
+): Modifier {
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val touchSlop = with(density) { 8.dp.toPx() }
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragMove by rememberUpdatedState(onDragMove)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+
+    return Modifier
+        .onGloballyPositioned { coordinates = it }
+        .pointerInput(key) {
+            awaitPointerEventScope {
+                while (true) {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val start = down.position
+                    var lastWindowPosition = coordinates?.localToWindow(start) ?: start
+                    var tapped = false
+                    val held = withTimeoutOrNull(300L) {
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Main)
+                                .changes.firstOrNull { it.id == down.id }
+                                ?: return@withTimeoutOrNull
+                            lastWindowPosition = coordinates
+                                ?.localToWindow(change.position)
+                                ?: change.position
+                            if (change.changedToUp()) {
+                                tapped = true
+                                return@withTimeoutOrNull
+                            }
+                            if ((change.position - start).getDistance() > touchSlop) {
+                                return@withTimeoutOrNull
+                            }
+                        }
+                    } == null
+                    if (tapped) {
+                        currentOnClick()
+                        continue
+                    }
+                    if (!held) continue
+
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    currentOnDragStart(lastWindowPosition)
+                    while (true) {
+                        val change = awaitPointerEvent(PointerEventPass.Main)
+                            .changes.firstOrNull { it.id == down.id }
+                            ?: break
+                        lastWindowPosition = coordinates
+                            ?.localToWindow(change.position)
+                            ?: change.position
+                        val isUp = change.changedToUp()
+                        change.consume()
+                        currentOnDragMove(lastWindowPosition)
+                        if (isUp) {
+                            currentOnDragEnd(lastWindowPosition)
+                            break
+                        }
+                    }
+                }
+            }
+        }
+}
+
 @Composable
 private fun HomeAppTile(
     app: AppInfo,
-    icon: android.graphics.drawable.Drawable,
+    useThemedIcons: Boolean,
+    iconBackground: Int,
+    iconForeground: Int,
     inkColor: Color,
-    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    gesture: Modifier = Modifier,
 ) {
-    val image = remember(icon) { icon.toImageBitmap() }
-
     Column(
-        modifier = Modifier.clickable(onClick = onClick, onClickLabel = "Open ${app.label}"),
+        modifier = modifier.then(gesture),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Image(
-            bitmap = image,
-            contentDescription = null,
+        AppIconImage(
+            app = app,
+            useThemedIcons = useThemedIcons,
+            themedBackground = iconBackground,
+            themedForeground = iconForeground,
             modifier = Modifier.size(48.dp),
         )
         Spacer(Modifier.height(4.dp))
@@ -147,6 +289,111 @@ private fun HomeAppTile(
 }
 
 @Composable
+private fun FolderTile(
+    folder: HomeItem.Folder,
+    appByPackage: Map<String, AppInfo>,
+    theme: WallpaperTheme,
+    useThemedIcons: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier.clickable(
+            onClickLabel = "Open ${folder.name}",
+            onClick = onClick,
+        ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        FolderPreview(
+            folder = folder,
+            appByPackage = appByPackage,
+            theme = theme,
+            useThemedIcons = useThemedIcons,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = folder.name,
+            color = theme.inkColor,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/**
+ * Launcher3-style folder glyph: a circular preview holding up to four mini icons
+ * in a 2x2 arrangement, clipped by the circle.
+ */
+@Composable
+internal fun FolderPreview(
+    folder: HomeItem.Folder,
+    appByPackage: Map<String, AppInfo>,
+    theme: WallpaperTheme,
+    useThemedIcons: Boolean,
+) {
+    val iconBackground = theme.rowColor.toArgb()
+    val iconForeground = theme.accentColor.toArgb()
+    val previewApps = remember(folder.packageNames, appByPackage) {
+        folder.packageNames.mapNotNull { appByPackage[it] }.take(4)
+    }
+
+    Box(
+        modifier = Modifier
+            .size(52.dp)
+            .clip(CircleShape)
+            .background(theme.rowColor.copy(alpha = 0.88f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            repeat(2) { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                    repeat(2) { col ->
+                        val app = previewApps.getOrNull(row * 2 + col)
+                        if (app == null) {
+                            Spacer(Modifier.size(22.dp))
+                        } else {
+                            AppIconImage(
+                                app = app,
+                                useThemedIcons = useThemedIcons,
+                                themedBackground = iconBackground,
+                                themedForeground = iconForeground,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AppIconImage(
+    app: AppInfo,
+    useThemedIcons: Boolean,
+    themedBackground: Int,
+    themedForeground: Int,
+    modifier: Modifier = Modifier,
+) {
+    val icon = remember(app.icon, useThemedIcons, themedBackground, themedForeground) {
+        if (useThemedIcons) {
+            app.icon.asThemedIcon(themedBackground, themedForeground)
+        } else {
+            app.icon
+        }
+    }
+    val image = remember(icon) { icon.toImageBitmap() }
+
+    Image(
+        bitmap = image,
+        contentDescription = null,
+        modifier = modifier,
+    )
+}
+
+@Composable
 internal fun DraggingAppPreview(
     app: AppInfo,
     position: Offset,
@@ -156,18 +403,10 @@ internal fun DraggingAppPreview(
     val density = LocalDensity.current
     val iconBackground = theme.rowColor.toArgb()
     val iconForeground = theme.accentColor.toArgb()
-    val icon = remember(app.icon, useThemedIcons, iconBackground, iconForeground) {
-        if (useThemedIcons) {
-            app.icon.asThemedIcon(iconBackground, iconForeground)
-        } else {
-            app.icon
-        }
-    }
-    val image = remember(icon) { icon.toImageBitmap() }
     val halfWidth = with(density) { 36.dp.toPx() }
     val topOffset = with(density) { 24.dp.toPx() }
 
-    androidx.compose.foundation.layout.Box(
+    Box(
         modifier = Modifier.offset {
             androidx.compose.ui.unit.IntOffset(
                 (position.x - halfWidth).roundToInt(),
@@ -177,9 +416,11 @@ internal fun DraggingAppPreview(
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(
-                bitmap = image,
-                contentDescription = null,
+            AppIconImage(
+                app = app,
+                useThemedIcons = useThemedIcons,
+                themedBackground = iconBackground,
+                themedForeground = iconForeground,
                 modifier = Modifier.size(56.dp),
             )
             Text(
