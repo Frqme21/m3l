@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -42,6 +43,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -106,6 +108,7 @@ internal fun AppDrawer(
     onAppDragMove: (Offset) -> Unit,
     onAppDragEnd: (Offset) -> Unit,
     searchFocusToken: Int = 0,
+    fallbackMostUsed: List<String> = emptyList(),
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -144,6 +147,49 @@ internal fun AppDrawer(
             apps
         } else {
             apps.filter { it.label.contains(filter, ignoreCase = true) }
+        }
+    }
+
+    // Launches are tracked locally, so no usage-access permission is needed.
+    // Refresh when the drawer opens to pick up launches made from home.
+    var usage by remember { mutableStateOf(loadAppUsage(context)) }
+    LaunchedEffect(drawerState.settledValue) {
+        if (drawerState.settledValue == DrawerValue.Open) {
+            usage = loadAppUsage(context)
+        }
+    }
+
+    val appByPackage = remember(apps) { apps.associateBy { it.packageName } }
+    val rankedApps = remember(usage, apps) {
+        apps.mapNotNull { app -> usage[app.packageName]?.let { app to it } }
+            .sortedWith(
+                compareByDescending<Pair<AppInfo, AppUsage>> { it.second.launches }
+                    .thenByDescending { it.second.lastUsed },
+            )
+            .map { it.first }
+    }
+    // Until there is enough launch history, fill the row with the user's home apps.
+    val mostUsedApps = remember(rankedApps, fallbackMostUsed, appByPackage) {
+        val picked = LinkedHashMap<String, AppInfo>()
+        rankedApps.take(MOST_USED_COUNT).forEach { picked[it.packageName] = it }
+        if (picked.size < MOST_USED_COUNT) {
+            fallbackMostUsed.forEach { packageName ->
+                if (picked.size < MOST_USED_COUNT) {
+                    appByPackage[packageName]?.let { picked[it.packageName] = it }
+                }
+            }
+        }
+        picked.values.toList()
+    }
+    val mostUsedPackages = remember(mostUsedApps) {
+        mostUsedApps.mapTo(HashSet()) { it.packageName }
+    }
+    val sectioned = query.isBlank()
+    val gridApps = remember(visibleApps, mostUsedPackages, sectioned) {
+        if (sectioned) {
+            visibleApps.filterNot { it.packageName in mostUsedPackages }
+        } else {
+            visibleApps
         }
     }
 
@@ -292,27 +338,41 @@ internal fun AppDrawer(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(items = visibleApps, key = { it.packageName }) { app ->
-                        val icon = remember(
-                            app.icon,
-                            useThemedIcons,
-                            themedIconBackground,
-                            themedIconForeground,
-                        ) {
-                            if (useThemedIcons) {
-                                app.icon.asThemedIcon(
-                                    backgroundArgb = themedIconBackground,
-                                    foregroundArgb = themedIconForeground,
-                                )
-                            } else {
-                                app.icon
-                            }
+                    if (sectioned && mostUsedApps.isNotEmpty()) {
+                        item(key = "most-used", span = { GridItemSpan(maxLineSpan) }) {
+                            MostUsedSection(
+                                apps = mostUsedApps,
+                                useThemedIcons = useThemedIcons,
+                                themedIconBackground = themedIconBackground,
+                                themedIconForeground = themedIconForeground,
+                                inkColor = inkColor,
+                                showDivider = gridApps.isNotEmpty(),
+                                onAppLongPress = onAppLongPress,
+                                onAppDragStart = onAppDragStart,
+                                onAppDragMove = onAppDragMove,
+                                onAppDragEnd = onAppDragEnd,
+                                onLaunch = { app ->
+                                    launchApp(context, app.packageName)
+                                    usage = loadAppUsage(context)
+                                },
+                            )
                         }
+                    }
+                    items(items = gridApps, key = { it.packageName }) { app ->
+                        val icon = rememberDrawerIcon(
+                            app = app,
+                            useThemedIcons = useThemedIcons,
+                            backgroundArgb = themedIconBackground,
+                            foregroundArgb = themedIconForeground,
+                        )
                         AppTile(
                             app = app,
                             icon = icon,
                             textColor = inkColor,
-                            onClick = { launchApp(context, app.packageName) },
+                            onClick = {
+                                launchApp(context, app.packageName)
+                                usage = loadAppUsage(context)
+                            },
                             onLongPress = onAppLongPress,
                             onDragStart = onAppDragStart,
                             onDragMove = onAppDragMove,
@@ -321,6 +381,89 @@ internal fun AppDrawer(
                     }
                 }
             }
+        }
+    }
+}
+
+private const val MOST_USED_COUNT = 4
+
+@Composable
+private fun rememberDrawerIcon(
+    app: AppInfo,
+    useThemedIcons: Boolean,
+    backgroundArgb: Int,
+    foregroundArgb: Int,
+): Drawable = remember(app.icon, useThemedIcons, backgroundArgb, foregroundArgb) {
+    if (useThemedIcons) {
+        app.icon.asThemedIcon(
+            backgroundArgb = backgroundArgb,
+            foregroundArgb = foregroundArgb,
+        )
+    } else {
+        app.icon
+    }
+}
+
+/**
+ * The four most launched apps, kept in the grid's four-column rhythm so the
+ * section lines up with the full app list below the divider.
+ */
+@Composable
+private fun MostUsedSection(
+    apps: List<AppInfo>,
+    useThemedIcons: Boolean,
+    themedIconBackground: Int,
+    themedIconForeground: Int,
+    inkColor: Color,
+    showDivider: Boolean,
+    onLaunch: (AppInfo) -> Unit,
+    onAppLongPress: (AppInfo, Offset) -> Unit,
+    onAppDragStart: (AppInfo, Offset) -> Unit,
+    onAppDragMove: (Offset) -> Unit,
+    onAppDragEnd: (Offset) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "Most used",
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = inkColor.copy(alpha = 0.6f),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            repeat(MOST_USED_COUNT) { index ->
+                val app = apps.getOrNull(index)
+                if (app == null) {
+                    Spacer(Modifier.weight(1f))
+                } else {
+                    val icon = rememberDrawerIcon(
+                        app = app,
+                        useThemedIcons = useThemedIcons,
+                        backgroundArgb = themedIconBackground,
+                        foregroundArgb = themedIconForeground,
+                    )
+                    AppTile(
+                        app = app,
+                        icon = icon,
+                        textColor = inkColor,
+                        onClick = { onLaunch(app) },
+                        onLongPress = onAppLongPress,
+                        onDragStart = onAppDragStart,
+                        onDragMove = onAppDragMove,
+                        onDragEnd = onAppDragEnd,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(top = 14.dp),
+                thickness = 1.dp,
+                color = inkColor.copy(alpha = 0.14f),
+            )
         }
     }
 }
@@ -335,6 +478,7 @@ private fun AppTile(
     onDragStart: (AppInfo, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
     onDragEnd: (Offset) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val image = remember(icon) { icon.toImageBitmap() }
     val haptics = LocalHapticFeedback.current
@@ -351,7 +495,7 @@ private fun AppTile(
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .onGloballyPositioned { coordinates = it }
             .pointerInput(app.packageName) {
@@ -659,6 +803,7 @@ internal fun loadInstalledApps(context: Context): List<AppInfo> {
 
 internal fun launchApp(context: Context, packageName: String) {
     val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return
+    recordAppLaunch(context, packageName)
     context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 

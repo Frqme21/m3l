@@ -153,6 +153,16 @@ fun M3LScreen() {
     val apps = remember { loadInstalledApps(context) }
     val hazeState = rememberHazeState()
     var homeItems by remember { mutableStateOf(loadHomeItems(context)) }
+    // Seeds the drawer's most-used row before enough launches are recorded.
+    val homeAppOrder = remember(homeItems) {
+        homeItems.flatMap { item ->
+            when (item) {
+                is HomeItem.App -> listOf(item.packageName)
+                is HomeItem.Folder -> item.packageNames
+                HomeItem.Empty -> emptyList()
+            }
+        }.distinct()
+    }
     var homeGridBounds by remember { mutableStateOf(Rect.Zero) }
     var removeTargetBounds by remember { mutableStateOf(Rect.Zero) }
 
@@ -683,6 +693,7 @@ fun M3LScreen() {
                     onAppDragMove = { position -> handleAppDragMove(position) },
                     onAppDragEnd = { position -> handleAppDragEnd(position) },
                     searchFocusToken = searchFocusToken,
+                    fallbackMostUsed = homeAppOrder,
                 )
             }
 
