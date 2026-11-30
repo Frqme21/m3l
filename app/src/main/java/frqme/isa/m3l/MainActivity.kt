@@ -145,6 +145,7 @@ fun M3LScreen() {
     var settingsOpen by remember { mutableStateOf(false) }
     var useThemedIcons by remember { mutableStateOf(loadThemedIcons(context)) }
     val drawerState = remember { AnchoredDraggableState(DrawerValue.Closed) }
+    var searchFocusToken by remember { mutableIntStateOf(0) }
     var selectedThemeIndex by remember { mutableIntStateOf(0) }
     var touchOffset by remember { mutableStateOf(Offset.Zero) }
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
@@ -194,6 +195,18 @@ fun M3LScreen() {
 
     fun closeDrawer() {
         scope.launch { drawerState.animateTo(DrawerValue.Closed, drawerSnapSpec) }
+    }
+
+    fun openSearch() {
+        if (menuOpen) menuOpen = false
+        if (drawerState.settledValue == DrawerValue.Open) {
+            searchFocusToken++
+        } else {
+            scope.launch {
+                drawerState.animateTo(DrawerValue.Open, drawerSnapSpec)
+                searchFocusToken++
+            }
+        }
     }
 
     // A short pull is enough: commit closed once the net drag passes 56.dp, otherwise
@@ -576,6 +589,17 @@ fun M3LScreen() {
                         .padding(horizontal = 10.dp)
                         .padding(top = 196.dp),
                 )
+
+                HomeSearchPill(
+                    theme = selectedTheme,
+                    onClick = { openSearch() },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 16.dp),
+                )
             }
 
             // Barely-there scrim, interactive only while the menu is open.
@@ -658,6 +682,7 @@ fun M3LScreen() {
                     },
                     onAppDragMove = { position -> handleAppDragMove(position) },
                     onAppDragEnd = { position -> handleAppDragEnd(position) },
+                    searchFocusToken = searchFocusToken,
                 )
             }
 

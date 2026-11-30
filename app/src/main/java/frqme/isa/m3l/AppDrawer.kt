@@ -48,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +105,7 @@ internal fun AppDrawer(
     onAppDragStart: (AppInfo, Offset) -> Unit,
     onAppDragMove: (Offset) -> Unit,
     onAppDragEnd: (Offset) -> Unit,
+    searchFocusToken: Int = 0,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -220,6 +222,7 @@ internal fun AppDrawer(
                 containerColor = fieldColor,
                 contentColor = inkColor,
                 accentColor = accentColor,
+                focusToken = searchFocusToken,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -455,6 +458,31 @@ private fun AppTile(
 }
 
 /**
+ * The launcher's bottom-of-home search pill. It mirrors the drawer field but is a
+ * trigger rather than an editor: tapping it opens the drawer with the search focused.
+ */
+@Composable
+internal fun HomeSearchPill(
+    theme: WallpaperTheme,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    GoogleSearchBar(
+        query = "",
+        onQueryChange = {},
+        onVoiceSearch = { launchVoiceSearch(context) },
+        onLens = { launchGoogleLens(context) },
+        containerColor = theme.rowColor,
+        contentColor = theme.inkColor,
+        accentColor = theme.accentColor,
+        modifier = modifier,
+        readOnly = true,
+        onClick = onClick,
+    )
+}
+
+/**
  * Material 3 search pill with a Google accent: the multicolor Google G leads a
  * themed app filter, with mic and Lens actions on the trailing side.
  */
@@ -468,16 +496,23 @@ private fun GoogleSearchBar(
     contentColor: Color,
     accentColor: Color,
     modifier: Modifier = Modifier,
+    readOnly: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    focusToken: Int = 0,
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val iconColor = contentColor.copy(alpha = 0.7f)
 
+    LaunchedEffect(focusToken) {
+        if (focusToken > 0) focusRequester.requestFocus()
+    }
+
     Surface(
         modifier = modifier
             .height(56.dp)
             .clickable(onClickLabel = "Search apps") {
-                focusRequester.requestFocus()
+                if (onClick != null) onClick() else focusRequester.requestFocus()
             },
         shape = CircleShape,
         color = containerColor,
@@ -496,39 +531,49 @@ private fun GoogleSearchBar(
                 modifier = Modifier.size(20.dp),
             )
             Spacer(Modifier.width(10.dp))
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(focusRequester),
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = contentColor,
-                ),
-                cursorBrush = SolidColor(accentColor),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = { focusManager.clearFocus() },
-                ),
-                decorationBox = { innerTextField ->
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (query.isEmpty()) {
-                            Text(
-                                text = "Search apps",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = contentColor.copy(alpha = 0.5f),
-                                maxLines = 1,
-                            )
+            if (readOnly) {
+                Text(
+                    text = "Search apps",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = contentColor.copy(alpha = 0.5f),
+                    maxLines = 1,
+                )
+            } else {
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester),
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = contentColor,
+                    ),
+                    cursorBrush = SolidColor(accentColor),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { focusManager.clearFocus() },
+                    ),
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = "Search apps",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = contentColor.copy(alpha = 0.5f),
+                                    maxLines = 1,
+                                )
+                            }
+                            innerTextField()
                         }
-                        innerTextField()
-                    }
-                },
-            )
-            if (query.isNotEmpty()) {
+                    },
+                )
+            }
+            if (!readOnly && query.isNotEmpty()) {
                 IconButton(
                     onClick = { onQueryChange("") },
                     modifier = Modifier.size(40.dp),
