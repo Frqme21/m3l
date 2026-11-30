@@ -5,9 +5,12 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,21 +19,27 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,24 +48,59 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.util.Locale
 import kotlin.math.abs
 
 @Composable
-fun AppDrawer(onDismiss: () -> Unit) {
+internal fun AppDrawer(
+    theme: WallpaperTheme,
+    drawerState: AnchoredDraggableState<DrawerValue>,
+    onDismiss: () -> Unit,
+    onPullDown: (Float) -> Float,
+    onRelease: (Float) -> Unit,
+) {
     val context = LocalContext.current
     val density = LocalDensity.current
     var query by remember { mutableStateOf("") }
     val apps = remember { loadInstalledApps(context) }
+    val gridState = rememberLazyGridState()
+
+    // Same palette and motion as the context menu, so switching wallpapers
+    // recolors the drawer instead of leaving it on generic Material surfaces.
+    val colorSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
+    val drawerColor by animateColorAsState(
+        targetValue = theme.containerColor,
+        animationSpec = colorSpec,
+        label = "drawerColor",
+    )
+    val fieldColor by animateColorAsState(
+        targetValue = theme.rowColor,
+        animationSpec = colorSpec,
+        label = "drawerFieldColor",
+    )
+    val inkColor by animateColorAsState(
+        targetValue = theme.inkColor,
+        animationSpec = colorSpec,
+        label = "drawerInkColor",
+    )
+    val accentColor by animateColorAsState(
+        targetValue = theme.accentColor,
+        animationSpec = colorSpec,
+        label = "drawerAccentColor",
+    )
+
     val visibleApps = remember(query, apps) {
         val filter = query.trim()
         if (filter.isEmpty()) {
@@ -66,10 +110,19 @@ fun AppDrawer(onDismiss: () -> Unit) {
         }
     }
 
+    val statusBarGap = with(density) {
+        WindowInsets.statusBars.getTop(density).toDp()
+    } + 12.dp
+    val navBarGap = with(density) {
+        WindowInsets.navigationBars.getBottom(density).toDp()
+    }
+
     Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = statusBarGap),
+        color = drawerColor,
+        tonalElevation = 0.dp,
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -77,19 +130,18 @@ fun AppDrawer(onDismiss: () -> Unit) {
                     .fillMaxWidth()
                     .height(48.dp)
                     .clickable(onClick = onDismiss, onClickLabel = "Close app drawer")
-                    .pointerInput(Unit) {
-                        var downwardDrag = 0f
+                    .pointerInput(onPullDown, onRelease) {
+                        var netDragPx = 0f
                         detectDragGestures(
-                            onDragStart = { downwardDrag = 0f },
+                            onDragStart = { netDragPx = 0f },
                             onDrag = { change, dragAmount ->
-                                if (dragAmount.y > 0f && abs(dragAmount.y) > abs(dragAmount.x)) {
-                                    downwardDrag += dragAmount.y
+                                if (abs(dragAmount.y) > abs(dragAmount.x)) {
                                     change.consume()
-                                    if (downwardDrag > with(density) { 40.dp.toPx() }) {
-                                        onDismiss()
-                                    }
+                                    netDragPx += onPullDown(dragAmount.y)
                                 }
                             },
+                            onDragEnd = { onRelease(netDragPx) },
+                            onDragCancel = { onRelease(netDragPx) },
                         )
                     },
                 contentAlignment = Alignment.Center,
@@ -98,11 +150,11 @@ fun AppDrawer(onDismiss: () -> Unit) {
                     modifier = Modifier
                         .size(width = 36.dp, height = 4.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)),
+                        .background(inkColor.copy(alpha = 0.38f)),
                 )
             }
 
-            OutlinedTextField(
+            TextField(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier
@@ -115,9 +167,44 @@ fun AppDrawer(onDismiss: () -> Unit) {
                     )
                 },
                 placeholder = { Text(text = "Search apps") },
+                trailingIcon = if (query.isEmpty()) {
+                    null
+                } else {
+                    {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Clear search",
+                            )
+                        }
+                    }
+                },
                 singleLine = true,
-                shape = RoundedCornerShape(20.dp),
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = fieldColor,
+                    unfocusedContainerColor = fieldColor,
+                    disabledContainerColor = fieldColor,
+                    focusedTextColor = inkColor,
+                    unfocusedTextColor = inkColor,
+                    disabledTextColor = inkColor.copy(alpha = 0.5f),
+                    cursorColor = accentColor,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                    focusedLeadingIconColor = accentColor,
+                    unfocusedLeadingIconColor = accentColor,
+                    disabledLeadingIconColor = accentColor.copy(alpha = 0.5f),
+                    focusedTrailingIconColor = accentColor,
+                    unfocusedTrailingIconColor = accentColor,
+                    disabledTrailingIconColor = accentColor.copy(alpha = 0.5f),
+                    focusedPlaceholderColor = inkColor.copy(alpha = 0.62f),
+                    unfocusedPlaceholderColor = inkColor.copy(alpha = 0.62f),
+                    disabledPlaceholderColor = inkColor.copy(alpha = 0.4f),
+                ),
             )
+
+            Spacer(Modifier.height(12.dp))
 
             if (visibleApps.isEmpty()) {
                 Box(
@@ -127,22 +214,63 @@ fun AppDrawer(onDismiss: () -> Unit) {
                     Text(
                         text = "No apps found",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = inkColor.copy(alpha = 0.68f),
                     )
                 }
             } else {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(4),
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 8.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                        .padding(horizontal = 8.dp)
+                        .pointerInput(onPullDown, onRelease, gridState, drawerState) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val atTop = gridState.firstVisibleItemIndex == 0 &&
+                                        gridState.firstVisibleItemScrollOffset == 0
+                                    val displaced = !drawerState.offset.isNaN() &&
+                                        drawerState.offset > 0.5f
+                                    var handling = atTop || displaced
+                                    var netDragPx = 0f
+                                    var released = false
+
+                                    while (!released) {
+                                        // Initial pass runs before the grid's own scroller,
+                                        // so consuming here updates the drawer in the same frame.
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        val change = event.changes.firstOrNull {
+                                            it.id == down.id
+                                        }
+                                        if (change == null) break
+
+                                        val dy = change.positionChangeIgnoreConsumed().y
+                                        if (handling &&
+                                            ((atTop && dy > 0f) || (displaced && dy < 0f))
+                                        ) {
+                                            change.consume()
+                                            netDragPx += onPullDown(dy)
+                                        } else if (dy != 0f) {
+                                            handling = false
+                                        }
+
+                                        if (change.changedToUp()) {
+                                            released = true
+                                        }
+                                    }
+                                    onRelease(netDragPx)
+                                }
+                            }
+                        },
+                    contentPadding = PaddingValues(bottom = 24.dp + navBarGap),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     items(items = visibleApps, key = { it.packageName }) { app ->
                         AppTile(
                             app = app,
+                            textColor = inkColor,
                             onClick = { launchApp(context, app.packageName) },
                         )
                     }
@@ -153,7 +281,7 @@ fun AppDrawer(onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun AppTile(app: AppInfo, onClick: () -> Unit) {
+private fun AppTile(app: AppInfo, textColor: Color, onClick: () -> Unit) {
     val icon = remember(app.icon) { app.icon.toImageBitmap() }
 
     Column(
@@ -173,7 +301,7 @@ private fun AppTile(app: AppInfo, onClick: () -> Unit) {
             text = app.label,
             modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = textColor,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -202,7 +330,7 @@ private fun loadInstalledApps(context: Context): List<AppInfo> {
             )
         }
         .distinctBy { it.packageName }
-        .sortedBy { it.label.lowercase(Locale.getDefault()) }
+        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
         .toList()
 }
 

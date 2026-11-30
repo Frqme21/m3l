@@ -16,11 +16,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -65,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
@@ -120,10 +125,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+internal enum class DrawerValue { Closed, Open }
+
 @Composable
 fun M3LScreen() {
     var menuOpen by remember { mutableStateOf(false) }
-    var drawerOpen by remember { mutableStateOf(false) }
+    val drawerState = remember { AnchoredDraggableState(DrawerValue.Closed) }
     var selectedThemeIndex by remember { mutableIntStateOf(0) }
     var touchOffset by remember { mutableStateOf(Offset.Zero) }
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
@@ -133,8 +140,19 @@ fun M3LScreen() {
     val scope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val gestureThresholdPx = with(density) { 56.dp.toPx() }
 
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val drawerSnapSpec = spring<Float>(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = Spring.StiffnessMedium,
+        visibilityThreshold = 0.001f,
+    )
+    val drawerFlingBehavior = AnchoredDraggableDefaults.flingBehavior(
+        state = drawerState,
+        positionalThreshold = { gestureThresholdPx },
+        animationSpec = drawerSnapSpec,
+    )
 
     val scrimAlpha by animateFloatAsState(
         targetValue = if (menuOpen) 0.18f else 0f,
@@ -142,7 +160,23 @@ fun M3LScreen() {
         label = "scrimAlpha",
     )
 
-    BackHandler(enabled = drawerOpen) { drawerOpen = false }
+    fun closeDrawer() {
+        scope.launch { drawerState.animateTo(DrawerValue.Closed, drawerSnapSpec) }
+    }
+
+    // A short pull is enough: commit closed once the net drag passes 56.dp, otherwise
+    // return to the open anchor. No nearest-anchor settle, so no huge swipe is needed.
+    fun settleDrawer(netDragPx: Float) {
+        if (abs(netDragPx) < 0.5f) return
+        val target = if (netDragPx > gestureThresholdPx) {
+            DrawerValue.Closed
+        } else {
+            DrawerValue.Open
+        }
+        scope.launch { drawerState.animateTo(target, drawerSnapSpec) }
+    }
+
+    BackHandler(enabled = drawerState.settledValue == DrawerValue.Open) { closeDrawer() }
     BackHandler(enabled = menuOpen) { menuOpen = false }
 
     fun showStub(label: String) {
@@ -154,7 +188,12 @@ fun M3LScreen() {
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { _ ->
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .background(Color.Black),
+        ) {
             val safeTopPx = WindowInsets.statusBars.getTop(density).toFloat()
             val safeBottomPx = WindowInsets.navigationBars.getBottom(density).toFloat()
             val padPx = with(density) { 16.dp.toPx() }
@@ -197,49 +236,40 @@ fun M3LScreen() {
                 dampingRatio = 0.78f,
                 stiffness = Spring.StiffnessMediumLow,
             )
-            val drawerSpring = spring<IntOffset>(
-                dampingRatio = 0.82f,
-                stiffness = Spring.StiffnessMediumLow,
-            )
 
-            // Home canvas: hold only opens the customization menu; swipe up opens the drawer.
+            val drawerTravelPx = constraints.maxHeight.coerceAtLeast(1).toFloat()
+            val drawerAnchors = remember(drawerTravelPx) {
+                DraggableAnchors<DrawerValue> {
+                    DrawerValue.Open at 0f
+                    DrawerValue.Closed at drawerTravelPx
+                }
+            }
+            SideEffect { drawerState.updateAnchors(drawerAnchors) }
+
+            // Home canvas: hold opens the menu; an upward drag pulls the drawer with the finger.
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(menuOpen, drawerOpen) {
-                        if (!menuOpen && !drawerOpen) {
+                    .pointerInput(menuOpen, drawerState.settledValue) {
+                        if (!menuOpen && drawerState.settledValue == DrawerValue.Closed) {
                             detectTapGestures(
                                 onLongPress = { offset ->
                                     touchOffset = offset
                                     hapticFeedback.performHapticFeedback(
                                         HapticFeedbackType.LongPress,
                                     )
-                                    drawerOpen = false
                                     menuOpen = true
                                 },
                             )
                         }
                     }
-                    .pointerInput(menuOpen, drawerOpen) {
-                        if (!menuOpen && !drawerOpen) {
-                            var upwardDrag = 0f
-                            detectDragGestures(
-                                onDragStart = { upwardDrag = 0f },
-                                onDrag = { change, dragAmount ->
-                                    if (dragAmount.y < 0f &&
-                                        abs(dragAmount.y) > abs(dragAmount.x)
-                                    ) {
-                                        upwardDrag += -dragAmount.y
-                                        if (upwardDrag > with(density) { 64.dp.toPx() }) {
-                                            change.consume()
-                                            menuOpen = false
-                                            drawerOpen = true
-                                        }
-                                    }
-                                },
-                            )
-                        }
-                    },
+                    .anchoredDraggable(
+                        state = drawerState,
+                        orientation = Orientation.Vertical,
+                        enabled = !menuOpen &&
+                            drawerState.settledValue == DrawerValue.Closed,
+                        flingBehavior = drawerFlingBehavior,
+                    ),
             ) {
                 Wallpaper(theme = selectedTheme, modifier = Modifier.fillMaxSize())
                 Clock()
@@ -291,12 +321,26 @@ fun M3LScreen() {
                 )
             }
 
-            AnimatedVisibility(
-                visible = drawerOpen,
-                enter = slideInVertically(animationSpec = drawerSpring) { it },
-                exit = slideOutVertically(animationSpec = drawerSpring) { it },
+            // The drawer is always in the layout and its offset comes from the anchored
+            // draggable state, so gestures, release, and interruption all share one source.
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .offset {
+                        val offset = drawerState.offset
+                        IntOffset(
+                            0,
+                            (if (offset.isNaN()) drawerTravelPx else offset).roundToInt(),
+                        )
+                    },
             ) {
-                AppDrawer(onDismiss = { drawerOpen = false })
+                AppDrawer(
+                    theme = selectedTheme,
+                    drawerState = drawerState,
+                    onDismiss = { closeDrawer() },
+                    onPullDown = { delta -> drawerState.dispatchRawDelta(delta) },
+                    onRelease = { netDragPx -> settleDrawer(netDragPx) },
+                )
             }
         }
     }
@@ -632,7 +676,7 @@ private data class ClockDisplay(
     val date: String,
 )
 
-private data class WallpaperTheme(
+internal data class WallpaperTheme(
     val name: String,
     val base: List<Color>,
     val glows: List<Glow>,
@@ -642,7 +686,7 @@ private data class WallpaperTheme(
     val accentColor: Color,
 )
 
-private data class Glow(
+internal data class Glow(
     val color: Color,
     val x: Float,
     val y: Float,
