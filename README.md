@@ -61,29 +61,14 @@ M3L is a personal launcher built for speed and calm. It keeps the essentials - a
 
 ## Demo
 
-A demonstration video would showcase the gesture-first workflow:
+[![M3L Demo](https://pub-826f5df74878494eb25a39cb50118a2c.r2.dev/m3l-demo-thumb.jpg)](https://pub-826f5df74878494eb25a39cb50118a2c.r2.dev/m3l-demo.mp4)
+
+A demonstration video showcasing the gesture-first workflow:
 
 - Double-tap empty home space to lock the screen
 - Swipe down on empty home space to expand notifications  
 - Drag & drop apps and widgets
 - Widget search & placement
-
-If you'd like to add a demo video:
-
-1. Upload `M3L.mp4` to Cloudflare R2:
-   ```bash
-   wrangler r2 object put your-bucket/m3l-demo.mp4 --file /home/frqme/Downloads/M3L.mp4
-   ```
-   Then make public:
-   ```bash
-   wrangler r2 bucket bind your-bucket --binding M3L_BUCKET
-   ```
-
-2. Replace the placeholder below with your actual video embed/link
-
-```markdown
-[![M3L Demo](https://your-cdn.example.com/m3l-thumb.jpg)](https://your-account.your-r2-bucket.r2.cloudflarestorage.com/m3l-demo.mp4)
-```
 
 ---
 
@@ -108,26 +93,6 @@ sha256sum m3l-v1.0.0.apk
 ```
 
 </details>
-
----
-
-## Demo
-
-A demonstration video would showcase the gesture-first workflow:
-
-- Double-tap empty home space to lock the screen
-- Swipe down on empty home space to expand notifications  
-- Drag & drop apps and widgets
-- Widget search & placement
-
-If you'd like to add a demo video:
-
-1. Upload `M3L.mp4` to a video host (YouTube, Vimeo, or GitHub Releases)
-2. Replace the placeholder below with your actual video embed/link
-
-```markdown
-[![M3L Demo](https://img.youtube.com/vi/YOUR_VIDEO_ID/0.jpg)](https://youtu.be/YOUR_VIDEO_ID)
-```
 
 ---
 
