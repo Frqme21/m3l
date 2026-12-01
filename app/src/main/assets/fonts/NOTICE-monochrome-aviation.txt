@@ -1,0 +1,8 @@
+Monochrome Aviation font
+Source: https://github.com/frqme21/monochrome-font
+License: Creative Commons Attribution-NoDerivatives 4.0 International (CC BY-ND 4.0)
+Author: frqme21
+
+Files bundled unchanged: monochrome_aviation.ttf (regular) and
+monochrome_aviation_medium.ttf (medium). Full license text:
+https://creativecommons.org/licenses/by-nd/4.0/legalcode

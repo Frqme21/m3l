@@ -3,6 +3,7 @@ package frqme.isa.m3l
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,11 +16,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,6 +35,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,6 +53,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,11 +71,17 @@ internal fun WallpaperManagerSheet(
     wallpapers: List<HomeWallpaper>,
     slots: List<String>,
     selectedId: String,
+    iconShape: HomeIconShape,
+    accent: HomeAccent,
+    font: HomeFont,
     onSelect: (HomeWallpaper) -> Unit,
     onSlotsChange: (List<String>) -> Unit,
     onImport: (HomeWallpaper) -> Unit,
     onRemove: (HomeWallpaper) -> Unit,
     onMove: (from: Int, to: Int) -> Unit,
+    onIconShapeChange: (HomeIconShape) -> Unit,
+    onAccentChange: (HomeAccent) -> Unit,
+    onFontChange: (HomeFont) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -110,15 +121,16 @@ internal fun WallpaperManagerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
         ) {
             Text(
-                text = "Wallpaper manager",
+                text = "Wallpaper & style",
                 style = MaterialTheme.typography.headlineSmall,
                 color = theme.inkColor,
             )
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(8.dp))
             Text(
                 text = "Drag a wallpaper onto a slot to pin it to the hold menu. " +
                     "Tap one to apply it.",
@@ -126,7 +138,7 @@ internal fun WallpaperManagerSheet(
                 color = theme.inkColor.copy(alpha = 0.6f),
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 repeat(WallpaperSlotCount) { index ->
@@ -204,11 +216,7 @@ internal fun WallpaperManagerSheet(
 
             Spacer(Modifier.height(10.dp))
 
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 420.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
+            Column {
                 wallpapers.forEachIndexed { index, wallpaper ->
                     WallpaperRow(
                         theme = theme,
@@ -237,7 +245,162 @@ internal fun WallpaperManagerSheet(
                     Spacer(Modifier.height(6.dp))
                 }
             }
+
+            Spacer(Modifier.height(18.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(theme.inkColor.copy(alpha = 0.1f)),
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "Style",
+                style = MaterialTheme.typography.titleSmall,
+                color = theme.accentColor,
+            )
+            Spacer(Modifier.height(10.dp))
+            StyleSection(
+                theme = theme,
+                iconShape = iconShape,
+                accent = accent,
+                font = font,
+                onIconShapeChange = onIconShapeChange,
+                onAccentChange = onAccentChange,
+                onFontChange = onFontChange,
+            )
         }
+    }
+}
+
+@Composable
+private fun StyleSection(
+    theme: WallpaperTheme,
+    iconShape: HomeIconShape,
+    accent: HomeAccent,
+    font: HomeFont,
+    onIconShapeChange: (HomeIconShape) -> Unit,
+    onAccentChange: (HomeAccent) -> Unit,
+    onFontChange: (HomeFont) -> Unit,
+) {
+    StyleLabel("Icon shape", theme)
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        HomeIconShape.entries.forEach { option ->
+            StyleChip(
+                label = option.label,
+                selected = option == iconShape,
+                theme = theme,
+                onClick = { onIconShapeChange(option) },
+            )
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
+    StyleLabel("Accent", theme)
+    Spacer(Modifier.height(8.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HomeAccent.entries.forEach { option ->
+            val swatch = option.color ?: if (option == HomeAccent.Matugen) {
+                theme.matugenPrimary()
+            } else {
+                theme.accentColor
+            }
+            val selected = option == accent
+            Column(
+                modifier = Modifier
+                    .width(58.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = { onAccentChange(option) })
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(swatch)
+                        .border(
+                            width = if (selected) 2.dp else 1.dp,
+                            color = if (selected) {
+                                theme.inkColor
+                            } else {
+                                theme.inkColor.copy(alpha = 0.2f)
+                            },
+                            shape = CircleShape,
+                        ),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = option.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) {
+                        theme.inkColor
+                    } else {
+                        theme.inkColor.copy(alpha = 0.55f)
+                    },
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
+    StyleLabel("Font", theme)
+    Spacer(Modifier.height(8.dp))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        HomeFont.entries.forEach { option ->
+            StyleChip(
+                label = option.label,
+                selected = option == font,
+                theme = theme,
+                onClick = { onFontChange(option) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun StyleLabel(text: String, theme: WallpaperTheme) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = theme.inkColor.copy(alpha = 0.6f),
+    )
+}
+
+@Composable
+private fun StyleChip(
+    label: String,
+    selected: Boolean,
+    theme: WallpaperTheme,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(50),
+        color = if (selected) theme.accentColor else theme.rowColor,
+        border = BorderStroke(
+            1.dp,
+            if (selected) Color.Transparent else theme.inkColor.copy(alpha = 0.12f),
+        ),
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) theme.containerColor else theme.inkColor,
+        )
     }
 }
 

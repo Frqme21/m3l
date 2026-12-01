@@ -355,13 +355,14 @@ private fun FolderAppTile(
             app = app,
             useThemedIcons = useThemedIcons,
             themedBackground = theme.rowColor.toArgb(),
-            themedForeground = theme.accentColor.toArgb(),
+            themedForeground = theme.inkColor.toArgb(),
             modifier = Modifier.size(48.dp),
         )
         Spacer(Modifier.height(4.dp))
         Text(
             text = app.label,
             color = theme.inkColor,
+            fontFamily = LocalHomeFont.current,
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

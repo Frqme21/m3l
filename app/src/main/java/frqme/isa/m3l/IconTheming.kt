@@ -37,6 +37,30 @@ internal fun Drawable.asThemedIcon(
     )
 }
 
+/**
+ * Renders the icon without the platform's adaptive mask so the launcher can
+ * clip it into the shape chosen in Wallpaper & style.
+ */
+internal fun Drawable.toShapedIconBitmap(size: Int = 144): Bitmap {
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val adaptive = this as? AdaptiveIconDrawable
+    if (adaptive != null) {
+        adaptive.background?.let { layer ->
+            layer.bounds = Rect(0, 0, size, size)
+            layer.draw(canvas)
+        }
+        adaptive.foreground?.let { layer ->
+            layer.bounds = Rect(0, 0, size, size)
+            layer.draw(canvas)
+        }
+        return bitmap
+    }
+    bounds = Rect(0, 0, size, size)
+    draw(canvas)
+    return bitmap
+}
+
 private fun tintToBitmap(drawable: Drawable, color: Int): Bitmap {
     val size = 108
     val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)

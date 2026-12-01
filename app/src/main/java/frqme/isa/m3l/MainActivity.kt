@@ -68,6 +68,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.SideEffect
@@ -162,6 +163,9 @@ fun M3LScreen() {
     }
     var wallpaperSlots by remember { mutableStateOf(loadWallpaperSlots(context, wallpapers)) }
     var wallpaperManagerOpen by remember { mutableStateOf(false) }
+    var iconShape by remember { mutableStateOf(loadIconShape(context)) }
+    var homeAccent by remember { mutableStateOf(loadHomeAccent(context)) }
+    var homeFont by remember { mutableStateOf(loadHomeFont(context)) }
     var touchOffset by remember { mutableStateOf(Offset.Zero) }
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -244,7 +248,7 @@ fun M3LScreen() {
 
     val selectedWallpaper = wallpapers.firstOrNull { it.id == selectedWallpaperId }
         ?: wallpapers.first()
-    val selectedTheme = selectedWallpaper.theme
+    val selectedTheme = selectedWallpaper.theme.withAccent(homeAccent)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
@@ -559,6 +563,10 @@ fun M3LScreen() {
         containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { _ ->
+        CompositionLocalProvider(
+            LocalIconShape provides iconShape.shape,
+            LocalHomeFont provides homeFont.family,
+        ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -1076,6 +1084,21 @@ fun M3LScreen() {
                     wallpapers = wallpapers,
                     slots = wallpaperSlots,
                     selectedId = selectedWallpaper.id,
+                    iconShape = iconShape,
+                    accent = homeAccent,
+                    font = homeFont,
+                    onIconShapeChange = { shape ->
+                        iconShape = shape
+                        saveIconShape(context, shape)
+                    },
+                    onAccentChange = { accent ->
+                        homeAccent = accent
+                        saveHomeAccent(context, accent)
+                    },
+                    onFontChange = { font ->
+                        homeFont = font
+                        saveHomeFont(context, font)
+                    },
                     onSelect = { wallpaper -> applyWallpaper(wallpaper) },
                     onSlotsChange = { next -> setWallpaperSlots(next) },
                     onImport = { wallpaper ->
@@ -1132,6 +1155,7 @@ fun M3LScreen() {
                     onDismiss = { widgetPickerOpen = false },
                 )
             }
+        }
         }
     }
 }

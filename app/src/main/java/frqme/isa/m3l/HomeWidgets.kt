@@ -182,11 +182,12 @@ private fun DigitalClockWidget(
         label = "digitalLabelColor",
     )
     val labelStyle = MaterialTheme.typography.labelLarge.copy(
+        fontFamily = LocalHomeFont.current,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 1.4.sp,
     )
     val numberStyle = MaterialTheme.typography.displayLarge.copy(
-        fontFamily = StackedClockFont,
+        fontFamily = LocalHomeFont.current ?: StackedClockFont,
         fontWeight = FontWeight.Black,
         fontSize = 96.sp * numberScale,
         lineHeight = 82.sp * numberScale,

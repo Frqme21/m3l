@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -308,6 +309,7 @@ private fun HomeAppTile(
         Text(
             text = app.label,
             color = inkColor,
+            fontFamily = LocalHomeFont.current,
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -342,6 +344,7 @@ private fun FolderTile(
         Text(
             text = folder.name,
             color = theme.inkColor,
+            fontFamily = LocalHomeFont.current,
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -371,7 +374,7 @@ internal fun FolderPreview(
     Box(
         modifier = Modifier
             .size(52.dp)
-            .clip(CircleShape)
+            .clip(LocalIconShape.current)
             .background(theme.rowColor.copy(alpha = 0.88f)),
         contentAlignment = Alignment.Center,
     ) {
@@ -413,12 +416,13 @@ internal fun AppIconImage(
             app.icon
         }
     }
-    val image = remember(icon) { icon.toImageBitmap() }
+    // Draw unmasked, then clip to the shape chosen in Wallpaper & style.
+    val image = remember(icon) { icon.toShapedIconBitmap().asImageBitmap() }
 
     Image(
         bitmap = image,
         contentDescription = null,
-        modifier = modifier,
+        modifier = modifier.clip(LocalIconShape.current),
     )
 }
 

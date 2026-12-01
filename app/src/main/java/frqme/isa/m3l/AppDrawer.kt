@@ -600,6 +600,7 @@ private fun AppTile(
             text = app.label,
             modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.labelSmall,
+            fontFamily = LocalHomeFont.current,
             color = textColor,
             textAlign = TextAlign.Center,
             maxLines = 1,

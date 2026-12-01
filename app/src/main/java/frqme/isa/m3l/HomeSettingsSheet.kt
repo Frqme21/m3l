@@ -1,8 +1,15 @@
 package frqme.isa.m3l
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -79,31 +87,6 @@ internal fun HomeSettingsSheet(
                 showRadio = false,
                 onClick = onOpenWallpaperManager,
             )
-
-            Spacer(Modifier.height(24.dp))
-
-            Text(
-                text = "Style",
-                style = MaterialTheme.typography.titleSmall,
-                color = theme.accentColor,
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(theme.rowColor.copy(alpha = 0.55f))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "Theme, icons and shape options are coming soon.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = theme.inkColor.copy(alpha = 0.55f),
-                )
-            }
 
             Spacer(Modifier.height(24.dp))
 
