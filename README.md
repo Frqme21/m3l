@@ -1,6 +1,6 @@
 # M3L
 
-<img src="https://raw.githubusercontent.com/Frqme21/m3l/main/app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.png" width="128" alt="M3L icon" style="float:right;margin:0 0 8px 16px" />
+<img src="https://github.com/Frqme21/m3l/releases/download/v1.0.0/m3l-icon.png" width="128" alt="M3L icon" style="float:right;margin:0 0 8px 16px" />
 
 A minimal, gesture-first home launcher for Android.  
 **M3L** replaces your default home screen with a clean, themable surface - double-tap to lock, swipe down for notifications, and live At a Glance context (Now Playing, next alarm, weather) - all without bloating your device.
