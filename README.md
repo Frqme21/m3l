@@ -1,8 +1,5 @@
 # M3L
 
-<img src="https://github.com/Frqme21/m3l/releases/download/v1.0.0/m3l-icon.png" width="128" alt="M3L icon" style="float:right;margin:0 0 8px 16px" />
-
-A minimal, gesture-first home launcher for Android.  
 **M3L** replaces your default home screen with a clean, themable surface - double-tap to lock, swipe down for notifications, and live At a Glance context (Now Playing, next alarm, weather) - all without bloating your device.
 
 [![GitHub release](https://img.shields.io/github/v/release/Frqme21/m3l?include_prereleases&label=Latest&color=498aed)](https://github.com/Frqme21/m3l/releases)  
@@ -59,6 +56,34 @@ M3L is a personal launcher built for speed and calm. It keeps the essentials - a
 - Picker with icons/names and one-tap Add
 - Long-press to edit, drag to move, corner-handle resize (10 dp snap), X to remove
 - Persisted placement, size, provider
+
+---
+
+## Demo
+
+A demonstration video would showcase the gesture-first workflow:
+
+- Double-tap empty home space to lock the screen
+- Swipe down on empty home space to expand notifications  
+- Drag & drop apps and widgets
+- Widget search & placement
+
+If you'd like to add a demo video:
+
+1. Upload `M3L.mp4` to Cloudflare R2:
+   ```bash
+   wrangler r2 object put your-bucket/m3l-demo.mp4 --file /home/frqme/Downloads/M3L.mp4
+   ```
+   Then make public:
+   ```bash
+   wrangler r2 bucket bind your-bucket --binding M3L_BUCKET
+   ```
+
+2. Replace the placeholder below with your actual video embed/link
+
+```markdown
+[![M3L Demo](https://your-cdn.example.com/m3l-thumb.jpg)](https://your-account.your-r2-bucket.r2.cloudflarestorage.com/m3l-demo.mp4)
+```
 
 ---
 
