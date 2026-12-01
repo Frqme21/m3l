@@ -33,6 +33,8 @@ import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.gestures.animateTo
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -68,8 +70,10 @@ import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -102,6 +106,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -232,6 +237,7 @@ internal fun M3LScreen(
     val widgetAgenda = rememberAgenda(context, needsCalendar, calendarGranted)
     val widgetBattery = rememberBattery(context)
     val audioBands = rememberAudioBands(HomeWidgetId.Visualizer in enabledWidgets)
+    val widgetNowPlaying = rememberNowPlaying(HomeWidgetId.Glance in enabledWidgets)
     LaunchedEffect(apps) {
         if (!isDockInitialized(context)) {
             dockItems = defaultDockItems(apps)
@@ -275,6 +281,28 @@ internal fun M3LScreen(
     val hapticFeedback = LocalHapticFeedback.current
     val density = LocalDensity.current
     val gestureThresholdPx = with(density) { 56.dp.toPx() }
+
+    fun promptForAccessibility() {
+        if (isAccessibilityServiceEnabled(context)) {
+            // Enabled but not connected yet (e.g. just turned on): a retry later works.
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    "M3L gestures are still starting up. Try again in a moment.",
+                )
+            }
+            return
+        }
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = "Turn on M3L accessibility for double-tap and swipe gestures.",
+                actionLabel = "Settings",
+                duration = SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                openAccessibilitySettings(context)
+            }
+        }
+    }
 
     // --- System (Android app) widgets -------------------------------------
     fun persistSystemWidgets(next: List<SystemWidgetPlacement>) {
@@ -731,6 +759,14 @@ internal fun M3LScreen(
                             drawerState.settledValue == DrawerValue.Closed
                         ) {
                             detectTapGestures(
+                                onDoubleTap = {
+                                    hapticFeedback.performHapticFeedback(
+                                        HapticFeedbackType.LongPress,
+                                    )
+                                    if (!M3LAccessibilityService.lockScreen()) {
+                                        promptForAccessibility()
+                                    }
+                                },
                                 onLongPress = { offset ->
                                     touchOffset = offset
                                     hapticFeedback.performHapticFeedback(
@@ -749,6 +785,44 @@ internal fun M3LScreen(
                             drawerState.settledValue == DrawerValue.Closed,
                         flingBehavior = drawerFlingBehavior,
                     )
+                    .pointerInput(menuOpen, drawerState.settledValue, dragActive) {
+                        if (menuOpen ||
+                            dragActive ||
+                            drawerState.settledValue != DrawerValue.Closed
+                        ) {
+                            return@pointerInput
+                        }
+                        // Swipe down on empty home space opens the notification shade.
+                        val trigger = 72.dp.toPx()
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = true)
+                            var totalX = 0f
+                            var totalY = 0f
+                            var fired = false
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val change = event.changes
+                                    .firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val delta = change.positionChange()
+                                totalX += delta.x
+                                totalY += delta.y
+                                if (
+                                    !fired &&
+                                    totalY > trigger &&
+                                    totalY > abs(totalX) * 1.4f
+                                ) {
+                                    fired = true
+                                    change.consume()
+                                    if (!M3LAccessibilityService.expandNotifications()) {
+                                        promptForAccessibility()
+                                    }
+                                } else if (fired) {
+                                    change.consume()
+                                }
+                            }
+                        }
+                    }
                     .hazeSource(state = hazeState),
             ) {
                 WallpaperCanvas(selectedWallpaper, Modifier.fillMaxSize())
@@ -836,6 +910,8 @@ internal fun M3LScreen(
                     battery = widgetBattery,
                     audio = audioBands,
                     agenda = widgetAgenda,
+                    nowPlaying = widgetNowPlaying,
+                    onMediaToggle = { toggleNowPlaying(context) },
                     clockStyle = homeWidget,
                     showClockDate = HomeWidgetId.Glance !in enabledWidgets,
                     enabled = enabledWidgets,

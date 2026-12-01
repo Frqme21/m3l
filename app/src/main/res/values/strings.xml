@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">M3L</string>
+    <string name="accessibility_service_description">Lets M3L lock the screen when you double-tap the home screen and open the notification shade when you swipe down on empty space. M3L never reads screen content.</string>
 </resources>

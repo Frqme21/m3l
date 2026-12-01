@@ -40,9 +40,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -260,6 +263,8 @@ internal fun AtAGlanceWidget(
     theme: WallpaperTheme,
     weather: WeatherNow?,
     agenda: AgendaEntry?,
+    nowPlaying: NowPlaying? = null,
+    onMediaToggle: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val clock = rememberClockDisplay()
@@ -296,8 +301,51 @@ internal fun AtAGlanceWidget(
             )
         }
 
-        if (agenda != null) {
+        if (nowPlaying != null) {
             Dot(ink)
+            Row(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onMediaToggle)
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = if (nowPlaying.isPlaying) {
+                        Icons.Outlined.Pause
+                    } else {
+                        Icons.Outlined.PlayArrow
+                    },
+                    contentDescription = if (nowPlaying.isPlaying) {
+                        "Pause"
+                    } else {
+                        "Play"
+                    },
+                    tint = ink.copy(alpha = 0.85f),
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = nowPlaying.artist?.let { "${nowPlaying.title} · $it" }
+                        ?: nowPlaying.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ink.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else if (agenda != null) {
+            Dot(ink)
+            if (agenda.isAlarm) {
+                Icon(
+                    imageVector = Icons.Outlined.Alarm,
+                    contentDescription = null,
+                    tint = ink.copy(alpha = 0.8f),
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+            }
             Text(
                 text = "${agenda.title} · ${agenda.time}",
                 modifier = Modifier.weight(1f, fill = false),
@@ -775,6 +823,8 @@ internal fun FloatingHomeWidgets(
     battery: BatteryInfo,
     audio: AudioBandsState,
     agenda: AgendaEntry?,
+    nowPlaying: NowPlaying?,
+    onMediaToggle: () -> Unit,
     clockStyle: HomeWidgetStyle,
     showClockDate: Boolean,
     enabled: Set<HomeWidgetId>,
@@ -954,6 +1004,8 @@ internal fun FloatingHomeWidgets(
                     battery = battery,
                     audio = audio,
                     agenda = agenda,
+                    nowPlaying = nowPlaying,
+                    onMediaToggle = onMediaToggle,
                     clockStyle = clockStyle,
                     showClockDate = showClockDate,
                     scaleX = itemScale.x,
@@ -1010,6 +1062,8 @@ private fun CanvasItemContent(
     battery: BatteryInfo,
     audio: AudioBandsState,
     agenda: AgendaEntry?,
+    nowPlaying: NowPlaying?,
+    onMediaToggle: () -> Unit,
     clockStyle: HomeWidgetStyle,
     showClockDate: Boolean,
     scaleX: Float,
@@ -1043,6 +1097,8 @@ private fun CanvasItemContent(
                     theme = theme,
                     weather = weather,
                     agenda = agenda,
+                    nowPlaying = nowPlaying,
+                    onMediaToggle = onMediaToggle,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
