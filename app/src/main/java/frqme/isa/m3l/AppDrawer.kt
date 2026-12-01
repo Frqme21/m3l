@@ -90,6 +90,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -130,7 +131,7 @@ internal fun AppDrawer(
         label = "drawerColor",
     )
     val fieldColor by animateColorAsState(
-        targetValue = theme.rowColor,
+        targetValue = theme.searchBarSurface(),
         animationSpec = colorSpec,
         label = "drawerFieldColor",
     )
@@ -618,6 +619,8 @@ internal fun HomeSearchPill(
     theme: WallpaperTheme,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    tappable: Boolean = true,
+    pillHeight: Dp = 56.dp,
 ) {
     val context = LocalContext.current
     GoogleSearchBar(
@@ -625,12 +628,15 @@ internal fun HomeSearchPill(
         onQueryChange = {},
         onVoiceSearch = { launchVoiceSearch(context) },
         onLens = { launchGoogleLens(context) },
-        containerColor = theme.rowColor,
+        // Plain theme surface: white on light, the dark surface on dark.
+        containerColor = theme.searchBarSurface(),
         contentColor = theme.inkColor,
         accentColor = theme.accentColor,
         modifier = modifier,
         readOnly = true,
         onClick = onClick,
+        tappable = tappable,
+        height = pillHeight,
     )
 }
 
@@ -651,6 +657,8 @@ private fun GoogleSearchBar(
     readOnly: Boolean = false,
     onClick: (() -> Unit)? = null,
     focusToken: Int = 0,
+    tappable: Boolean = true,
+    height: Dp = 56.dp,
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
@@ -669,18 +677,24 @@ private fun GoogleSearchBar(
 
     Surface(
         modifier = modifier
-            .height(56.dp)
+            .height(height)
             .graphicsLayer {
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClickLabel = "Search apps",
-            ) {
-                if (onClick != null) onClick() else focusRequester.requestFocus()
-            },
+            .then(
+                if (tappable) {
+                    Modifier.clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClickLabel = "Search apps",
+                    ) {
+                        if (onClick != null) onClick() else focusRequester.requestFocus()
+                    }
+                } else {
+                    Modifier
+                },
+            ),
         shape = CircleShape,
         color = containerColor,
         border = BorderStroke(1.dp, contentColor.copy(alpha = 0.08f)),

@@ -46,6 +46,7 @@ internal fun HomeDock(
     apps: List<AppInfo>,
     theme: WallpaperTheme,
     useThemedIcons: Boolean,
+    showBackground: Boolean,
     onAppClick: (String) -> Unit,
     onAppLongPress: (AppInfo, Offset) -> Unit,
     modifier: Modifier = Modifier,
@@ -54,13 +55,7 @@ internal fun HomeDock(
     val iconBackground = theme.rowColor.toArgb()
     val iconForeground = theme.accentColor.toArgb()
 
-    Surface(
-        modifier = modifier.height(76.dp),
-        shape = RoundedCornerShape(30.dp),
-        color = theme.containerColor.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, theme.inkColor.copy(alpha = 0.06f)),
-        shadowElevation = 8.dp,
-    ) {
+    val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -85,6 +80,23 @@ internal fun HomeDock(
                     )
                 }
             }
+        }
+    }
+
+    if (showBackground) {
+        Surface(
+            modifier = modifier.height(76.dp),
+            shape = RoundedCornerShape(30.dp),
+            color = theme.containerColor.copy(alpha = 0.96f),
+            border = BorderStroke(1.dp, theme.inkColor.copy(alpha = 0.06f)),
+            shadowElevation = 8.dp,
+        ) {
+            content()
+        }
+    } else {
+        // Icons keep the same footprint, just without the glass container.
+        Box(modifier = modifier.height(76.dp)) {
+            content()
         }
     }
 }

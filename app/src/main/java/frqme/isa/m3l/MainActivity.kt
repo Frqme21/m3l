@@ -31,6 +31,7 @@ import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -139,8 +140,16 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            AppTheme {
-                M3LScreen()
+            val context = LocalContext.current
+            var themeMode by remember { mutableStateOf(loadThemeMode(context)) }
+            AppTheme(darkTheme = themeMode.isDark(isSystemInDarkTheme())) {
+                M3LScreen(
+                    themeMode = themeMode,
+                    onThemeModeChange = { mode ->
+                        themeMode = mode
+                        saveThemeMode(context, mode)
+                    },
+                )
             }
         }
     }
@@ -149,7 +158,10 @@ class MainActivity : ComponentActivity() {
 internal enum class DrawerValue { Closed, Open }
 
 @Composable
-fun M3LScreen() {
+internal fun M3LScreen(
+    themeMode: HomeThemeMode,
+    onThemeModeChange: (HomeThemeMode) -> Unit,
+) {
     val context = LocalContext.current
     val homeRole = rememberHomeRoleUiState()
     var menuOpen by remember { mutableStateOf(false) }
@@ -166,6 +178,7 @@ fun M3LScreen() {
     var iconShape by remember { mutableStateOf(loadIconShape(context)) }
     var homeAccent by remember { mutableStateOf(loadHomeAccent(context)) }
     var homeFont by remember { mutableStateOf(loadHomeFont(context)) }
+    var dockBackground by remember { mutableStateOf(loadDockBackground(context)) }
     var touchOffset by remember { mutableStateOf(Offset.Zero) }
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -248,7 +261,10 @@ fun M3LScreen() {
 
     val selectedWallpaper = wallpapers.firstOrNull { it.id == selectedWallpaperId }
         ?: wallpapers.first()
-    val selectedTheme = selectedWallpaper.theme.withAccent(homeAccent)
+    val darkTheme = themeMode.isDark(isSystemInDarkTheme())
+    val selectedTheme = selectedWallpaper.theme
+        .withAccent(homeAccent)
+        .withAppearance(darkTheme)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
@@ -722,7 +738,7 @@ fun M3LScreen() {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(bottom = 164.dp),
+                        .padding(bottom = 108.dp),
                 )
 
                 HomeDock(
@@ -730,6 +746,7 @@ fun M3LScreen() {
                     apps = apps,
                     theme = selectedTheme,
                     useThemedIcons = useThemedIcons,
+                    showBackground = dockBackground,
                     onAppClick = { packageName -> launchApp(context, packageName) },
                     onAppLongPress = { app, position -> handleAppLongPress(app, position) },
                     modifier = Modifier
@@ -737,7 +754,7 @@ fun M3LScreen() {
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.navigationBars)
                         .padding(horizontal = 16.dp)
-                        .padding(bottom = 80.dp),
+                        .padding(bottom = 24.dp),
                 )
 
                 FloatingHomeWidgets(
@@ -753,18 +770,8 @@ fun M3LScreen() {
                         enabledWidgets = enabledWidgets - widget
                         saveHomeWidgets(context, enabledWidgets)
                     },
+                    onSearch = { openSearch() },
                     modifier = Modifier.fillMaxSize(),
-                )
-
-                HomeSearchPill(
-                    theme = selectedTheme,
-                    onClick = { openSearch() },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 16.dp),
                 )
 
                 if (homeRole.showPrompt) {
@@ -1101,6 +1108,13 @@ fun M3LScreen() {
                     },
                     onSelect = { wallpaper -> applyWallpaper(wallpaper) },
                     onSlotsChange = { next -> setWallpaperSlots(next) },
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange,
+                    dockBackground = dockBackground,
+                    onDockBackgroundChange = { enabled ->
+                        dockBackground = enabled
+                        saveDockBackground(context, enabled)
+                    },
                     onImport = { wallpaper ->
                         val next = wallpapers + wallpaper
                         wallpapers = next
@@ -1372,6 +1386,8 @@ private fun RemoveTarget(
         animationSpec = colorSpec,
         label = "removeTargetColor",
     )
+    // Reads as white on the red target, and flips with the theme otherwise.
+    val contentColor = if (active) Color.White else theme.containerColor
     val scale by animateFloatAsState(
         targetValue = if (active) 1.08f else 1f,
         animationSpec = spring(
@@ -1399,14 +1415,14 @@ private fun RemoveTarget(
             Icon(
                 imageVector = Icons.Outlined.Delete,
                 contentDescription = null,
-                tint = Color.White,
+                tint = contentColor,
                 modifier = Modifier.size(20.dp),
             )
             Spacer(Modifier.width(8.dp))
             Text(
                 text = "Remove",
                 style = MaterialTheme.typography.labelLarge,
-                color = Color.White,
+                color = contentColor,
             )
         }
     }

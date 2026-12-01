@@ -82,6 +82,10 @@ internal fun WallpaperManagerSheet(
     onIconShapeChange: (HomeIconShape) -> Unit,
     onAccentChange: (HomeAccent) -> Unit,
     onFontChange: (HomeFont) -> Unit,
+    themeMode: HomeThemeMode,
+    onThemeModeChange: (HomeThemeMode) -> Unit,
+    dockBackground: Boolean,
+    onDockBackgroundChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -265,9 +269,13 @@ internal fun WallpaperManagerSheet(
                 iconShape = iconShape,
                 accent = accent,
                 font = font,
+                themeMode = themeMode,
                 onIconShapeChange = onIconShapeChange,
                 onAccentChange = onAccentChange,
                 onFontChange = onFontChange,
+                onThemeModeChange = onThemeModeChange,
+                dockBackground = dockBackground,
+                onDockBackgroundChange = onDockBackgroundChange,
             )
         }
     }
@@ -279,10 +287,46 @@ private fun StyleSection(
     iconShape: HomeIconShape,
     accent: HomeAccent,
     font: HomeFont,
+    themeMode: HomeThemeMode,
     onIconShapeChange: (HomeIconShape) -> Unit,
     onAccentChange: (HomeAccent) -> Unit,
     onFontChange: (HomeFont) -> Unit,
+    onThemeModeChange: (HomeThemeMode) -> Unit,
+    dockBackground: Boolean,
+    onDockBackgroundChange: (Boolean) -> Unit,
 ) {
+    StyleLabel("Appearance", theme)
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        HomeThemeMode.entries.forEach { option ->
+            StyleChip(
+                label = option.label,
+                selected = option == themeMode,
+                theme = theme,
+                onClick = { onThemeModeChange(option) },
+            )
+        }
+    }
+
+    Spacer(Modifier.height(14.dp))
+    StyleLabel("Dock background", theme)
+    Spacer(Modifier.height(8.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        StyleChip(
+            label = "On",
+            selected = dockBackground,
+            theme = theme,
+            onClick = { onDockBackgroundChange(true) },
+        )
+        StyleChip(
+            label = "Off",
+            selected = !dockBackground,
+            theme = theme,
+            onClick = { onDockBackgroundChange(false) },
+        )
+    }
+
+    Spacer(Modifier.height(14.dp))
     StyleLabel("Icon shape", theme)
     Spacer(Modifier.height(8.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

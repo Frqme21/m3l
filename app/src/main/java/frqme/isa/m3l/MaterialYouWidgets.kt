@@ -102,27 +102,38 @@ internal enum class HomeWidgetId(
     Weather("weather", "Weather card", "Pastel card with condition and highs"),
     Battery("battery", "Battery badge", "Scalloped badge with a live ring"),
     Visualizer("visualizer", "Audio visualizer", "Frequency bars for what is playing"),
+    Search("search", "Search pill", "Google search bar for apps and the web"),
 }
 
 private const val KEY_ENABLED_WIDGETS = "widgets_enabled"
+private const val KEY_SEARCH_WIDGET_MIGRATED = "widgets_search_migrated"
 private val DefaultHomeWidgets = setOf(
     HomeWidgetId.Glance,
     HomeWidgetId.Weather,
     HomeWidgetId.Battery,
+    HomeWidgetId.Search,
 )
 
 internal fun loadHomeWidgets(context: Context): Set<HomeWidgetId> {
     val prefs = context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
     val raw = prefs.getString(KEY_ENABLED_WIDGETS, null) ?: return DefaultHomeWidgets
-    return raw.split(',')
+    val saved = raw.split(',')
         .mapNotNull { key -> HomeWidgetId.entries.firstOrNull { it.key == key } }
         .toSet()
+    // The search pill became a widget after installs already had a saved widget set,
+    // so keep it on for the first launch after the update.
+    if (!prefs.getBoolean(KEY_SEARCH_WIDGET_MIGRATED, false)) {
+        prefs.edit().putBoolean(KEY_SEARCH_WIDGET_MIGRATED, true).apply()
+        return saved + HomeWidgetId.Search
+    }
+    return saved
 }
 
 internal fun saveHomeWidgets(context: Context, widgets: Set<HomeWidgetId>) {
     context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
         .edit()
         .putString(KEY_ENABLED_WIDGETS, widgets.joinToString(",") { it.key })
+        .putBoolean(KEY_SEARCH_WIDGET_MIGRATED, true)
         .apply()
 }
 
@@ -177,20 +188,31 @@ internal fun saveWidgetBackdrop(context: Context, key: String, backdrop: WidgetB
     prefs.edit().putString(KEY_WIDGET_BACKDROP, updated).apply()
 }
 
-/** Per-item scale multiplier, 0.6f..1.7f. */
-internal fun loadWidgetScale(context: Context, key: String): Float {
+/** Width and height multipliers, each snapped to the resize grid. */
+internal data class WidgetScale(val x: Float = 1f, val y: Float = 1f)
+
+/** Per-item size multipliers. Older saves stored one value; it becomes both axes. */
+internal fun loadWidgetScale(context: Context, key: String): WidgetScale {
     val raw = context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
-        .getString(KEY_WIDGET_SCALE, null) ?: return 1f
-    val entry = raw.split(';').firstOrNull { it.startsWith("$key:") } ?: return 1f
-    return entry.substringAfter(':').toFloatOrNull()?.coerceIn(0.6f, 1.7f) ?: 1f
+        .getString(KEY_WIDGET_SCALE, null) ?: return WidgetScale()
+    val entry = raw.split(';').firstOrNull { it.startsWith("$key:") }
+        ?: return WidgetScale()
+    val parts = entry.substringAfter(':').split(',')
+    val first = parts.getOrNull(0)?.toFloatOrNull()
+    val x = first
+    val y = parts.getOrNull(1)?.toFloatOrNull() ?: first
+    return WidgetScale(
+        x = snapWidgetScale(x ?: 1f),
+        y = snapWidgetScale(y ?: 1f),
+    )
 }
 
-internal fun saveWidgetScale(context: Context, key: String, scale: Float) {
+internal fun saveWidgetScale(context: Context, key: String, scale: WidgetScale) {
     val prefs = context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
     val kept = prefs.getString(KEY_WIDGET_SCALE, null).orEmpty()
         .split(';')
         .filter { it.isNotBlank() && !it.startsWith("$key:") }
-    val updated = (kept + "$key:$scale").joinToString(";")
+    val updated = (kept + "$key:${scale.x},${scale.y}").joinToString(";")
     prefs.edit().putString(KEY_WIDGET_SCALE, updated).apply()
 }
 
@@ -652,6 +674,7 @@ private enum class CanvasItem(
     Weather("weather", "Weather card", removable = true, hasBackdrop = true),
     Battery("battery", "Battery badge", removable = true, hasBackdrop = true),
     Visualizer("visualizer", "Audio visualizer", removable = true, hasBackdrop = true),
+    Search("search", "Search pill", removable = true, hasBackdrop = false),
     ;
 
     fun asWidget(): HomeWidgetId? = when (this) {
@@ -659,6 +682,7 @@ private enum class CanvasItem(
         Weather -> HomeWidgetId.Weather
         Battery -> HomeWidgetId.Battery
         Visualizer -> HomeWidgetId.Visualizer
+        Search -> HomeWidgetId.Search
         Clock -> null
     }
 }
@@ -669,6 +693,7 @@ private val CanvasBaseSizes = mapOf(
     CanvasItem.Weather to DpSize(176.dp, 96.dp),
     CanvasItem.Battery to DpSize(96.dp, 96.dp),
     CanvasItem.Visualizer to DpSize(178.dp, 96.dp),
+    CanvasItem.Search to DpSize(300.dp, 56.dp),
 )
 
 private val CanvasDefaultFractions = mapOf(
@@ -677,10 +702,20 @@ private val CanvasDefaultFractions = mapOf(
     CanvasItem.Weather to Offset(0.02f, 0.66f),
     CanvasItem.Battery to Offset(0.88f, 0.74f),
     CanvasItem.Visualizer to Offset(0.28f, 0.46f),
+    CanvasItem.Search to Offset(0.5f, 1f),
 )
 
-private const val MinWidgetScale = 0.62f
+private const val MinWidgetScale = 0.7f
 private const val MaxWidgetScale = 1.7f
+private const val WidgetScaleStep = 0.1f
+
+/** Resizing lands on a fixed grid of sizes instead of any in-between value. */
+private fun snapWidgetScale(value: Float): Float =
+    (kotlin.math.round(value / WidgetScaleStep) * WidgetScaleStep)
+        .coerceIn(MinWidgetScale, MaxWidgetScale)
+
+private fun snappedWidgetScale(x: Float, y: Float): WidgetScale =
+    WidgetScale(snapWidgetScale(x), snapWidgetScale(y))
 
 /** Nearest position to [desired] that does not touch any rect in [others]. */
 private fun resolveFreeSpot(
@@ -744,6 +779,7 @@ internal fun FloatingHomeWidgets(
     showClockDate: Boolean,
     enabled: Set<HomeWidgetId>,
     onDisableWidget: (HomeWidgetId) -> Unit,
+    onSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -759,6 +795,7 @@ internal fun FloatingHomeWidgets(
             if (HomeWidgetId.Weather in enabled) add(CanvasItem.Weather)
             if (HomeWidgetId.Battery in enabled) add(CanvasItem.Battery)
             if (HomeWidgetId.Visualizer in enabled) add(CanvasItem.Visualizer)
+            if (HomeWidgetId.Search in enabled) add(CanvasItem.Search)
         }
     }
 
@@ -777,7 +814,7 @@ internal fun FloatingHomeWidgets(
         }
     }
     val scales = remember(items) {
-        mutableStateMapOf<CanvasItem, Float>().apply {
+        mutableStateMapOf<CanvasItem, WidgetScale>().apply {
             items.forEach { item -> put(item, loadWidgetScale(context, item.key)) }
         }
     }
@@ -791,7 +828,7 @@ internal fun FloatingHomeWidgets(
         val canvasWidth = constraints.maxWidth.toFloat()
         val canvasHeight = constraints.maxHeight.toFloat()
         val marginPx = with(density) { 12.dp.toPx() }
-        val reservedBottomPx = with(density) { 168.dp.toPx() }
+        val reservedBottomPx = with(density) { 120.dp.toPx() }
         val topPx = WindowInsets.statusBars.getTop(density) + with(density) { 8.dp.toPx() }
         val bottomEdgePx = canvasHeight - WindowInsets.navigationBars.getBottom(density) -
             reservedBottomPx
@@ -799,10 +836,10 @@ internal fun FloatingHomeWidgets(
 
         fun itemSize(item: CanvasItem): Size {
             val base = CanvasBaseSizes.getValue(item)
-            val itemScale = scales[item] ?: 1f
+            val itemScale = scales[item] ?: WidgetScale()
             return Size(
-                with(density) { base.width.toPx() } * itemScale,
-                with(density) { base.height.toPx() } * itemScale,
+                with(density) { base.width.toPx() } * itemScale.x,
+                with(density) { base.height.toPx() } * itemScale.y,
             )
         }
 
@@ -873,13 +910,14 @@ internal fun FloatingHomeWidgets(
         }
 
         items.forEach { item ->
-            val itemScale = scales[item] ?: 1f
+            val itemScale = scales[item] ?: WidgetScale()
             val base = CanvasBaseSizes.getValue(item)
             DraggableWidget(
                 item = item,
                 theme = theme,
-                size = DpSize(base.width * itemScale, base.height * itemScale),
-                scale = itemScale,
+                size = DpSize(base.width * itemScale.x, base.height * itemScale.y),
+                scaleX = itemScale.x,
+                scaleY = itemScale.y,
                 bounds = itemBounds(item),
                 fraction = fractions[item] ?: CanvasDefaultFractions.getValue(item),
                 editing = editing == item,
@@ -897,15 +935,16 @@ internal fun FloatingHomeWidgets(
                     customizing = null
                     item.asWidget()?.let(onDisableWidget)
                 },
-                onScale = { next ->
-                    val clamped = next.coerceIn(MinWidgetScale, MaxWidgetScale)
-                    scales[item] = clamped
-                    saveWidgetScale(context, item.key, clamped)
+                onScale = { x, y ->
+                    val snapped = snappedWidgetScale(x, y)
+                    scales[item] = snapped
+                    saveWidgetScale(context, item.key, snapped)
                 },
                 onPlace = { desired -> settle(item, desired) },
+                onTap = { if (item == CanvasItem.Search) onSearch() },
                 onScaleDone = {
                     settle(item, itemOffset(item, fractions.getValue(item)))
-                    saveWidgetScale(context, item.key, scales[item] ?: 1f)
+                    saveWidgetScale(context, item.key, scales[item] ?: WidgetScale())
                 },
             ) {
                 CanvasItemContent(
@@ -917,7 +956,8 @@ internal fun FloatingHomeWidgets(
                     agenda = agenda,
                     clockStyle = clockStyle,
                     showClockDate = showClockDate,
-                    scale = itemScale,
+                    scaleX = itemScale.x,
+                    scaleY = itemScale.y,
                     backdrop = backdrops[item] ?: WidgetBackdrop.Filled,
                 )
             }
@@ -928,15 +968,15 @@ internal fun FloatingHomeWidgets(
                 theme = theme,
                 item = item,
                 backdrop = backdrops[item] ?: WidgetBackdrop.Filled,
-                scale = scales[item] ?: 1f,
+                scale = scales[item] ?: WidgetScale(),
                 onBackdrop = { option ->
                     backdrops[item] = option
                     saveWidgetBackdrop(context, item.key, option)
                 },
-                onScale = { preset ->
-                    val clamped = preset.coerceIn(MinWidgetScale, MaxWidgetScale)
-                    scales[item] = clamped
-                    saveWidgetScale(context, item.key, clamped)
+                onScale = { x, y ->
+                    val snapped = snappedWidgetScale(x, y)
+                    scales[item] = snapped
+                    saveWidgetScale(context, item.key, snapped)
                     settle(item, itemOffset(item, fractions.getValue(item)))
                 },
                 onResetPosition = {
@@ -956,7 +996,7 @@ internal fun FloatingHomeWidgets(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 96.dp),
+                    .padding(bottom = 136.dp),
             )
         }
     }
@@ -972,16 +1012,19 @@ private fun CanvasItemContent(
     agenda: AgendaEntry?,
     clockStyle: HomeWidgetStyle,
     showClockDate: Boolean,
-    scale: Float,
+    scaleX: Float,
+    scaleY: Float,
     backdrop: WidgetBackdrop,
 ) {
     val borderColor = theme.inkColor.copy(alpha = 0.16f)
+    // Text stays inside the card, so scale it by the tighter of the two axes.
+    val textScale = minOf(scaleX, scaleY)
     when (item) {
         CanvasItem.Clock -> HomeClockWidget(
             style = clockStyle,
             theme = theme,
             showDateLabel = showClockDate,
-            numberScale = scale,
+            numberScale = textScale,
             modifier = Modifier.fillMaxSize(),
         )
         CanvasItem.Glance -> Surface(
@@ -1022,6 +1065,14 @@ private fun CanvasItemContent(
             backdrop = backdrop,
             modifier = Modifier.fillMaxSize(),
         )
+        // Taps and long presses are handled by the canvas so the pill stays movable.
+        CanvasItem.Search -> HomeSearchPill(
+            theme = theme,
+            onClick = {},
+            tappable = false,
+            pillHeight = 56.dp * scaleY,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -1031,9 +1082,9 @@ private fun WidgetTuneSheet(
     theme: WallpaperTheme,
     item: CanvasItem,
     backdrop: WidgetBackdrop,
-    scale: Float,
+    scale: WidgetScale,
     onBackdrop: (WidgetBackdrop) -> Unit,
-    onScale: (Float) -> Unit,
+    onScale: (Float, Float) -> Unit,
     onResetPosition: () -> Unit,
     onRemove: () -> Unit,
     onDone: () -> Unit,
@@ -1095,24 +1146,49 @@ private fun WidgetTuneSheet(
             }
 
             Spacer(Modifier.height(14.dp))
-            SectionLabel("Size", theme)
+            SectionLabel("Width", theme)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
-                    "Small" to 0.78f,
+                    "Narrow" to 0.8f,
                     "Normal" to 1f,
-                    "Large" to 1.3f,
+                    "Wide" to 1.3f,
                 ).forEach { (label, preset) ->
                     TuneChip(
                         theme = theme,
                         label = label,
-                        selected = kotlin.math.abs(scale - preset) < 0.06f,
-                        onClick = { onScale(preset) },
+                        selected = kotlin.math.abs(scale.x - preset) < 0.05f,
+                        onClick = { onScale(preset, scale.y) },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            SectionLabel("Height", theme)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    "Short" to 0.8f,
+                    "Normal" to 1f,
+                    "Tall" to 1.3f,
+                ).forEach { (label, preset) ->
+                    TuneChip(
+                        theme = theme,
+                        label = label,
+                        selected = kotlin.math.abs(scale.y - preset) < 0.05f,
+                        onClick = { onScale(scale.x, preset) },
                     )
                 }
             }
 
             Spacer(Modifier.height(10.dp))
+            TuneRow(
+                theme = theme,
+                label = "Reset size",
+                icon = Icons.Outlined.OpenInFull,
+                tint = theme.inkColor.copy(alpha = 0.72f),
+                onClick = { onScale(1f, 1f) },
+            )
             TuneRow(
                 theme = theme,
                 label = "Reset position",
@@ -1203,15 +1279,17 @@ private fun DraggableWidget(
     item: CanvasItem,
     theme: WallpaperTheme,
     size: DpSize,
-    scale: Float,
+    scaleX: Float,
+    scaleY: Float,
     bounds: Rect,
     fraction: Offset,
     editing: Boolean,
     onLongPress: () -> Unit,
     onExitEdit: () -> Unit,
     onRemove: () -> Unit,
-    onScale: (Float) -> Unit,
+    onScale: (Float, Float) -> Unit,
     onPlace: (Offset) -> Unit,
+    onTap: () -> Unit,
     onScaleDone: () -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -1225,7 +1303,9 @@ private fun DraggableWidget(
     )
     val density = LocalDensity.current
     // Gesture scratch space; read only from pointer callbacks.
-    val resizeState = remember { FloatArray(3) }
+    // [0] start width scale, [1] start height scale, [2] start width px,
+    // [3] start height px, [4] total dx, [5] total dy.
+    val resizeState = remember { FloatArray(6) }
     val scope = rememberCoroutineScope()
     val offset = remember { Animatable(target, Offset.VectorConverter) }
     var dragging by remember { mutableStateOf(false) }
@@ -1262,8 +1342,8 @@ private fun DraggableWidget(
             .size(size)
             .zIndex(if (dragging || resizing || editing) 2f else 1f)
             .graphicsLayer {
-                scaleX = dragScale
-                scaleY = dragScale
+                this.scaleX = dragScale
+                this.scaleY = dragScale
                 rotationZ = if (editing) wiggleRotation else 0f
             }
             .then(
@@ -1318,7 +1398,7 @@ private fun DraggableWidget(
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = { if (editing) onExitEdit() },
+                onClick = { if (editing) onExitEdit() else onTap() },
                 onLongClick = onLongPress,
             ),
     ) {
@@ -1358,16 +1438,24 @@ private fun DraggableWidget(
                         detectDragGestures(
                             onDragStart = {
                                 resizing = true
-                                resizeState[0] = scale
-                                resizeState[1] = with(density) { size.width.toPx() }
+                                resizeState[0] = scaleX
+                                resizeState[1] = scaleY
+                                resizeState[2] = with(density) { size.width.toPx() }
                                     .coerceAtLeast(1f)
-                                resizeState[2] = 0f
+                                resizeState[3] = with(density) { size.height.toPx() }
+                                    .coerceAtLeast(1f)
+                                resizeState[4] = 0f
+                                resizeState[5] = 0f
                             },
                             onDrag = { change, amount ->
                                 change.consume()
-                                resizeState[2] += amount.x + amount.y * 0.5f
+                                resizeState[4] += amount.x
+                                resizeState[5] += amount.y
+                                // Each axis follows its own drag: sideways only widens,
+                                // up/down only heightens, diagonal does both.
                                 onScale(
-                                    resizeState[0] * (1f + resizeState[2] / resizeState[1]),
+                                    resizeState[0] * (1f + resizeState[4] / resizeState[2]),
+                                    resizeState[1] * (1f + resizeState[5] / resizeState[3]),
                                 )
                             },
                             onDragEnd = {
