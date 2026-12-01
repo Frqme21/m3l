@@ -1,10 +1,14 @@
 package frqme.isa.m3l
 
+import android.Manifest
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.MutableTransitionState
@@ -163,6 +167,44 @@ fun M3LScreen() {
     var dockItems by remember { mutableStateOf(loadDockItems(context)) }
     var homeWidget by remember { mutableStateOf(loadHomeWidgetStyle(context)) }
     var widgetPickerOpen by remember { mutableStateOf(false) }
+    var enabledWidgets by remember { mutableStateOf(loadHomeWidgets(context)) }
+
+    var permissionTick by remember { mutableIntStateOf(0) }
+    val locationGranted = remember(permissionTick) {
+        hasPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ||
+            hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+    val calendarGranted = remember(permissionTick) {
+        hasPermission(context, Manifest.permission.READ_CALENDAR)
+    }
+    val needsWeather = HomeWidgetId.Weather in enabledWidgets ||
+        HomeWidgetId.Glance in enabledWidgets
+    val needsCalendar = HomeWidgetId.Glance in enabledWidgets
+
+    val widgetPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { permissionTick++ }
+
+    LaunchedEffect(needsWeather, needsCalendar, permissionTick) {
+        val missingLocation = needsWeather && !locationGranted
+        val missingCalendar = needsCalendar && !calendarGranted
+        if (missingLocation || missingCalendar) {
+            val prefs = context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("widget_permissions_asked", false)) {
+                prefs.edit().putBoolean("widget_permissions_asked", true).apply()
+                val permissions = buildList {
+                    if (missingLocation) add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    if (missingCalendar) add(Manifest.permission.READ_CALENDAR)
+                }
+                widgetPermissionLauncher.launch(permissions.toTypedArray())
+            }
+        }
+    }
+
+    val widgetWeather = rememberWeather(context, needsWeather, locationGranted)
+    val widgetAgenda = rememberAgenda(context, needsCalendar, calendarGranted)
+    val widgetBattery = rememberBattery(context)
+    val audioBands = rememberAudioBands(HomeWidgetId.Visualizer in enabledWidgets)
     LaunchedEffect(apps) {
         if (!isDockInitialized(context)) {
             dockItems = defaultDockItems(apps)
@@ -613,15 +655,6 @@ fun M3LScreen() {
                     .hazeSource(state = hazeState),
             ) {
                 Wallpaper(theme = selectedTheme, modifier = Modifier.fillMaxSize())
-                HomeClockWidget(
-                    style = homeWidget,
-                    theme = selectedTheme,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .padding(top = 44.dp),
-                )
                 HorizontalPager(
                     state = pagerState,
                     userScrollEnabled = !dragActive,
@@ -681,6 +714,22 @@ fun M3LScreen() {
                         .padding(bottom = 80.dp),
                 )
 
+                FloatingHomeWidgets(
+                    theme = selectedTheme,
+                    weather = widgetWeather,
+                    battery = widgetBattery,
+                    audio = audioBands,
+                    agenda = widgetAgenda,
+                    clockStyle = homeWidget,
+                    showClockDate = HomeWidgetId.Glance !in enabledWidgets,
+                    enabled = enabledWidgets,
+                    onDisableWidget = { widget ->
+                        enabledWidgets = enabledWidgets - widget
+                        saveHomeWidgets(context, enabledWidgets)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
                 HomeSearchPill(
                     theme = selectedTheme,
                     onClick = { openSearch() },
@@ -701,7 +750,7 @@ fun M3LScreen() {
                             .align(Alignment.BottomCenter)
                             .windowInsetsPadding(WindowInsets.navigationBars)
                             .padding(horizontal = 20.dp)
-                            .padding(bottom = 184.dp),
+                            .padding(bottom = 284.dp),
                     )
                 }
             }
@@ -994,10 +1043,19 @@ fun M3LScreen() {
                 WidgetPickerSheet(
                     theme = selectedTheme,
                     selected = homeWidget,
+                    enabledWidgets = enabledWidgets,
                     onSelect = { style ->
                         homeWidget = style
                         saveHomeWidgetStyle(context, style)
                         widgetPickerOpen = false
+                    },
+                    onToggleWidget = { widget, enabled ->
+                        enabledWidgets = if (enabled) {
+                            enabledWidgets + widget
+                        } else {
+                            enabledWidgets - widget
+                        }
+                        saveHomeWidgets(context, enabledWidgets)
                     },
                     onDismiss = { widgetPickerOpen = false },
                 )

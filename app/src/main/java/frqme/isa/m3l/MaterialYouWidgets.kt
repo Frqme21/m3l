@@ -1,0 +1,1394 @@
+package frqme.isa.m3l
+
+import android.content.Context
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlinx.coroutines.launch
+
+// ---------------------------------------------------------------------------
+// Widget registry and persistence
+// ---------------------------------------------------------------------------
+
+internal enum class HomeWidgetId(
+    val key: String,
+    val label: String,
+    val description: String,
+) {
+    Glance("glance", "At a Glance", "Date, weather and your next event"),
+    Weather("weather", "Weather card", "Pastel card with condition and highs"),
+    Battery("battery", "Battery badge", "Scalloped badge with a live ring"),
+    Visualizer("visualizer", "Audio visualizer", "Frequency bars for what is playing"),
+}
+
+private const val KEY_ENABLED_WIDGETS = "widgets_enabled"
+private val DefaultHomeWidgets = setOf(
+    HomeWidgetId.Glance,
+    HomeWidgetId.Weather,
+    HomeWidgetId.Battery,
+)
+
+internal fun loadHomeWidgets(context: Context): Set<HomeWidgetId> {
+    val prefs = context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
+    val raw = prefs.getString(KEY_ENABLED_WIDGETS, null) ?: return DefaultHomeWidgets
+    return raw.split(',')
+        .mapNotNull { key -> HomeWidgetId.entries.firstOrNull { it.key == key } }
+        .toSet()
+}
+
+internal fun saveHomeWidgets(context: Context, widgets: Set<HomeWidgetId>) {
+    context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_ENABLED_WIDGETS, widgets.joinToString(",") { it.key })
+        .apply()
+}
+
+// ---------------------------------------------------------------------------
+// Widget placement
+// ---------------------------------------------------------------------------
+
+private const val KEY_WIDGET_LAYOUT = "widget_layout"
+private const val KEY_WIDGET_BACKDROP = "widget_backdrop"
+
+private const val KEY_WIDGET_SCALE = "widget_scale"
+
+/** How a card paints its own background, chosen by long-pressing it. */
+internal enum class WidgetBackdrop(val key: String, val label: String) {
+    None("none", "None"),
+    Clear("clear", "Clear"),
+    Soft("soft", "Soft"),
+    Filled("filled", "Filled"),
+    ;
+
+    val fillAlpha: Float
+        get() = when (this) {
+            None -> 0f
+            Clear -> 0.1f
+            Soft -> 0.34f
+            Filled -> 0.66f
+        }
+
+    val showsBorder: Boolean
+        get() = this == Clear
+
+    companion object {
+        fun fromKey(key: String?): WidgetBackdrop =
+            entries.firstOrNull { it.key == key } ?: Filled
+    }
+}
+
+internal fun loadWidgetBackdrop(context: Context, key: String): WidgetBackdrop {
+    val raw = context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
+        .getString(KEY_WIDGET_BACKDROP, null) ?: return WidgetBackdrop.Filled
+    val entry = raw.split(';').firstOrNull { it.startsWith("$key:") }
+        ?: return WidgetBackdrop.Filled
+    return WidgetBackdrop.fromKey(entry.substringAfter(':'))
+}
+
+internal fun saveWidgetBackdrop(context: Context, key: String, backdrop: WidgetBackdrop) {
+    val prefs = context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
+    val kept = prefs.getString(KEY_WIDGET_BACKDROP, null).orEmpty()
+        .split(';')
+        .filter { it.isNotBlank() && !it.startsWith("$key:") }
+    val updated = (kept + "$key:${backdrop.key}").joinToString(";")
+    prefs.edit().putString(KEY_WIDGET_BACKDROP, updated).apply()
+}
+
+/** Per-item scale multiplier, 0.6f..1.7f. */
+internal fun loadWidgetScale(context: Context, key: String): Float {
+    val raw = context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
+        .getString(KEY_WIDGET_SCALE, null) ?: return 1f
+    val entry = raw.split(';').firstOrNull { it.startsWith("$key:") } ?: return 1f
+    return entry.substringAfter(':').toFloatOrNull()?.coerceIn(0.6f, 1.7f) ?: 1f
+}
+
+internal fun saveWidgetScale(context: Context, key: String, scale: Float) {
+    val prefs = context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
+    val kept = prefs.getString(KEY_WIDGET_SCALE, null).orEmpty()
+        .split(';')
+        .filter { it.isNotBlank() && !it.startsWith("$key:") }
+    val updated = (kept + "$key:$scale").joinToString(";")
+    prefs.edit().putString(KEY_WIDGET_SCALE, updated).apply()
+}
+
+/** Where a widget sits inside the draggable area, as 0f..1f on each axis. */
+internal fun loadWidgetFraction(
+    context: Context,
+    widget: String,
+    fallback: Offset,
+): Offset {
+    val raw = context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
+        .getString(KEY_WIDGET_LAYOUT, null) ?: return fallback
+    val entry = raw.split(';').firstOrNull { it.startsWith("$widget:") }
+        ?: return fallback
+    val parts = entry.substringAfter(':').split(',')
+    val x = parts.getOrNull(0)?.toFloatOrNull() ?: return fallback
+    val y = parts.getOrNull(1)?.toFloatOrNull() ?: return fallback
+    return Offset(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
+}
+
+internal fun saveWidgetFraction(context: Context, widget: String, fraction: Offset) {
+    val prefs = context.getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
+    val kept = prefs.getString(KEY_WIDGET_LAYOUT, null).orEmpty()
+        .split(';')
+        .filter { it.isNotBlank() && !it.startsWith("$widget:") }
+    val updated = (kept + "$widget:${fraction.x},${fraction.y}").joinToString(";")
+    prefs.edit().putString(KEY_WIDGET_LAYOUT, updated).apply()
+}
+
+// ---------------------------------------------------------------------------
+// Shared two-tone palette
+// ---------------------------------------------------------------------------
+
+internal fun WallpaperTheme.widgetLightTone(): Color =
+    lerp(accentColor, rowColor, 0.3f)
+
+internal fun WallpaperTheme.widgetDeepTone(): Color =
+    lerp(glows.getOrNull(1)?.color ?: accentColor, rowColor, 0.12f)
+
+// ---------------------------------------------------------------------------
+// At a Glance
+// ---------------------------------------------------------------------------
+
+@Composable
+internal fun AtAGlanceWidget(
+    theme: WallpaperTheme,
+    weather: WeatherNow?,
+    agenda: AgendaEntry?,
+    modifier: Modifier = Modifier,
+) {
+    val clock = rememberClockDisplay()
+    val light = theme.widgetLightTone()
+    val deep = theme.widgetDeepTone()
+    val ink = theme.onWallpaperInk
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "${clock.weekday} ${clock.day}",
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp,
+            ),
+            color = ink.copy(alpha = 0.8f),
+        )
+
+        if (weather != null) {
+            Dot(ink)
+            WeatherGlyph(
+                kind = weather.kind,
+                accent = deep,
+                secondary = light,
+                modifier = Modifier.size(15.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "${weather.tempC}°",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = ink,
+            )
+        }
+
+        if (agenda != null) {
+            Dot(ink)
+            Text(
+                text = "${agenda.title} · ${agenda.time}",
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelLarge,
+                color = ink.copy(alpha = 0.72f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Dot(ink: Color) {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = 8.dp)
+            .size(3.dp)
+            .clip(RoundedCornerShape(50))
+            .background(ink.copy(alpha = 0.35f)),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Weather card
+// ---------------------------------------------------------------------------
+
+@Composable
+internal fun WeatherPillCard(
+    theme: WallpaperTheme,
+    weather: WeatherNow?,
+    modifier: Modifier = Modifier,
+    backdrop: WidgetBackdrop = WidgetBackdrop.Filled,
+) {
+    val light = theme.widgetLightTone()
+    val deep = theme.widgetDeepTone()
+    val ink = theme.inkColor
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(30.dp),
+        color = light.copy(alpha = backdrop.fillAlpha),
+        contentColor = ink,
+        border = if (backdrop.showsBorder) {
+            BorderStroke(1.dp, ink.copy(alpha = 0.16f))
+        } else {
+            null
+        },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (weather != null) "${weather.tempC}°" else "--°",
+                    style = MaterialTheme.typography.headlineLarge.copy(
+                        fontFamily = StackedClockFont,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 34.sp,
+                        lineHeight = 36.sp,
+                    ),
+                    color = deep,
+                )
+                Text(
+                    text = weather?.label ?: "Set up location",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ink.copy(alpha = 0.7f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (weather != null) {
+                    Text(
+                        text = "H ${weather.highC}°  L ${weather.lowC}°",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ink.copy(alpha = 0.5f),
+                    )
+                }
+            }
+            WeatherGlyph(
+                kind = weather?.kind ?: WeatherKind.Sun,
+                accent = deep,
+                secondary = theme.accentColor,
+                modifier = Modifier.size(46.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WeatherGlyph(
+    kind: WeatherKind,
+    accent: Color,
+    secondary: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier) {
+        val unit = size.minDimension
+        val cloudCenter = Offset(size.width * 0.46f, size.height * 0.6f)
+        val sunCenter = Offset(size.width * 0.66f, size.height * 0.32f)
+
+        fun drawSun(center: Offset, radius: Float) {
+            drawCircle(accent, radius = radius, center = center)
+            val rayLength = radius * 0.5f
+            repeat(8) { step ->
+                val angle = step / 8f * 2f * PI.toFloat()
+                val inner = radius * 1.32f
+                drawLine(
+                    color = accent,
+                    start = Offset(
+                        center.x + cos(angle) * inner,
+                        center.y + sin(angle) * inner,
+                    ),
+                    end = Offset(
+                        center.x + cos(angle) * (inner + rayLength),
+                        center.y + sin(angle) * (inner + rayLength),
+                    ),
+                    strokeWidth = unit * 0.07f,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+
+        fun drawCloud(color: Color, center: Offset, scale: Float) {
+            val r = unit * 0.2f * scale
+            drawCircle(color, r, Offset(center.x - r * 0.9f, center.y))
+            drawCircle(color, r * 1.15f, Offset(center.x, center.y - r * 0.45f))
+            drawCircle(color, r * 0.85f, Offset(center.x + r * 1.05f, center.y + r * 0.1f))
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(center.x - r * 1.5f, center.y),
+                size = Size(r * 3f, r * 0.95f),
+                cornerRadius = CornerRadius(r * 0.48f),
+            )
+        }
+
+        when (kind) {
+            WeatherKind.Sun -> drawSun(center.copy(x = size.width / 2f, y = size.height / 2f), unit * 0.18f)
+            WeatherKind.PartlyCloudy -> {
+                drawSun(sunCenter, unit * 0.14f)
+                drawCloud(accent, cloudCenter, 0.9f)
+            }
+            WeatherKind.Cloudy -> drawCloud(accent, cloudCenter, 1f)
+            WeatherKind.Rain -> {
+                drawCloud(accent, cloudCenter, 0.95f)
+                repeat(3) { index ->
+                    val x = size.width * (0.3f + index * 0.2f)
+                    drawLine(
+                        color = secondary,
+                        start = Offset(x, size.height * 0.8f),
+                        end = Offset(x - unit * 0.04f, size.height * 0.95f),
+                        strokeWidth = unit * 0.07f,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            WeatherKind.Snow -> {
+                drawCloud(accent, cloudCenter, 0.95f)
+                repeat(3) { index ->
+                    drawCircle(
+                        color = secondary,
+                        radius = unit * 0.035f,
+                        center = Offset(size.width * (0.32f + index * 0.18f), size.height * 0.87f),
+                    )
+                }
+            }
+            WeatherKind.Storm -> {
+                drawCloud(accent, cloudCenter, 0.95f)
+                val bolt = Path().apply {
+                    moveTo(size.width * 0.52f, size.height * 0.7f)
+                    lineTo(size.width * 0.42f, size.height * 0.86f)
+                    lineTo(size.width * 0.52f, size.height * 0.86f)
+                    lineTo(size.width * 0.46f, size.height * 1f)
+                    lineTo(size.width * 0.62f, size.height * 0.8f)
+                    lineTo(size.width * 0.51f, size.height * 0.8f)
+                    close()
+                }
+                drawPath(bolt, accent)
+            }
+            WeatherKind.Fog -> {
+                repeat(3) { index ->
+                    val y = size.height * (0.4f + index * 0.2f)
+                    drawLine(
+                        color = accent,
+                        start = Offset(size.width * 0.2f, y),
+                        end = Offset(size.width * 0.82f, y),
+                        strokeWidth = unit * 0.08f,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Battery badge
+// ---------------------------------------------------------------------------
+
+@Composable
+internal fun BatteryCloverCard(
+    theme: WallpaperTheme,
+    battery: BatteryInfo,
+    modifier: Modifier = Modifier,
+    backdrop: WidgetBackdrop = WidgetBackdrop.Filled,
+) {
+    val light = theme.widgetLightTone()
+    val deep = theme.widgetDeepTone()
+    val ink = theme.inkColor
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val radius = size.minDimension * 0.41f
+            drawPath(
+                path = scallopedCirclePath(center, radius, lobes = 4, depth = 0.13f),
+                color = light.copy(alpha = backdrop.fillAlpha),
+            )
+            if (backdrop.showsBorder) {
+                drawPath(
+                    path = scallopedCirclePath(center, radius, lobes = 4, depth = 0.13f),
+                    color = ink.copy(alpha = 0.16f),
+                    style = Stroke(width = size.minDimension * 0.012f),
+                )
+            }
+
+            val ringRadius = radius * 0.62f
+            val stroke = size.minDimension * 0.075f
+            drawCircle(
+                color = deep.copy(alpha = 0.16f),
+                radius = ringRadius,
+                center = center,
+                style = Stroke(width = stroke),
+            )
+            drawArc(
+                color = deep,
+                startAngle = -90f,
+                sweepAngle = 360f * (battery.percent / 100f),
+                useCenter = false,
+                topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
+                size = Size(ringRadius * 2f, ringRadius * 2f),
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "${battery.percent}%",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = StackedClockFont,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 19.sp,
+                    lineHeight = 20.sp,
+                ),
+                color = ink,
+            )
+            if (battery.charging) {
+                Text(
+                    text = "CHARGING",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        fontSize = 7.sp,
+                        lineHeight = 8.sp,
+                    ),
+                    color = deep,
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Audio visualizer
+// ---------------------------------------------------------------------------
+
+@Composable
+internal fun AudioVisualizerCard(
+    theme: WallpaperTheme,
+    state: AudioBandsState,
+    modifier: Modifier = Modifier,
+    backdrop: WidgetBackdrop = WidgetBackdrop.Filled,
+) {
+    val light = theme.widgetLightTone()
+    val deep = theme.widgetDeepTone()
+    val accent = theme.accentColor
+    val ink = theme.inkColor
+    val enabled = state.status == AudioStatus.Running
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(30.dp),
+        color = light.copy(alpha = backdrop.fillAlpha * 0.85f),
+        contentColor = ink,
+        border = if (backdrop.showsBorder) {
+            BorderStroke(1.dp, ink.copy(alpha = 0.16f))
+        } else {
+            null
+        },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (enabled) Modifier else {
+                        Modifier.clickable { state.requestPermission() }
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (enabled) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    val count = AUDIO_BAND_COUNT
+                    val gap = size.width * 0.024f
+                    val barWidth = ((size.width - gap * (count - 1)) / count).coerceAtLeast(1f)
+                    val levels = state.levels
+                    for (index in 0 until count) {
+                        val level = levels.getOrElse(index) { 0f }
+                        val barHeight = size.height * (0.16f + 0.84f * level)
+                        val x = index * (barWidth + gap)
+                        drawRoundRect(
+                            color = if (index % 2 == 0) deep else accent,
+                            topLeft = Offset(x, (size.height - barHeight) / 2f),
+                            size = Size(barWidth, barHeight),
+                            cornerRadius = CornerRadius(barWidth / 2f),
+                        )
+                    }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = when (state.status) {
+                            AudioStatus.NeedsPermission -> "Tap to enable audio"
+                            AudioStatus.Unavailable -> "Waiting for audio"
+                            else -> "Visualizer"
+                        },
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = deep,
+                    )
+                    Text(
+                        text = if (state.status == AudioStatus.Unavailable) {
+                            "Play something to bring the bars to life"
+                        } else {
+                            "Live frequency bars"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ink.copy(alpha = 0.55f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Free-floating home canvas
+// ---------------------------------------------------------------------------
+
+/** Every item that can be moved and resized on the home screen. */
+private enum class CanvasItem(
+    val key: String,
+    val title: String,
+    val removable: Boolean,
+    val hasBackdrop: Boolean,
+) {
+    Clock("clock", "Clock", removable = false, hasBackdrop = false),
+    Glance("glance", "At a Glance", removable = true, hasBackdrop = true),
+    Weather("weather", "Weather card", removable = true, hasBackdrop = true),
+    Battery("battery", "Battery badge", removable = true, hasBackdrop = true),
+    Visualizer("visualizer", "Audio visualizer", removable = true, hasBackdrop = true),
+    ;
+
+    fun asWidget(): HomeWidgetId? = when (this) {
+        Glance -> HomeWidgetId.Glance
+        Weather -> HomeWidgetId.Weather
+        Battery -> HomeWidgetId.Battery
+        Visualizer -> HomeWidgetId.Visualizer
+        Clock -> null
+    }
+}
+
+private val CanvasBaseSizes = mapOf(
+    CanvasItem.Clock to DpSize(232.dp, 158.dp),
+    CanvasItem.Glance to DpSize(300.dp, 42.dp),
+    CanvasItem.Weather to DpSize(176.dp, 96.dp),
+    CanvasItem.Battery to DpSize(96.dp, 96.dp),
+    CanvasItem.Visualizer to DpSize(178.dp, 96.dp),
+)
+
+private val CanvasDefaultFractions = mapOf(
+    CanvasItem.Clock to Offset(0.5f, 0.02f),
+    CanvasItem.Glance to Offset(0.5f, 0.24f),
+    CanvasItem.Weather to Offset(0.02f, 0.66f),
+    CanvasItem.Battery to Offset(0.88f, 0.74f),
+    CanvasItem.Visualizer to Offset(0.28f, 0.46f),
+)
+
+private const val MinWidgetScale = 0.62f
+private const val MaxWidgetScale = 1.7f
+
+/** Nearest position to [desired] that does not touch any rect in [others]. */
+private fun resolveFreeSpot(
+    desired: Offset,
+    size: Size,
+    bounds: Rect,
+    others: List<Rect>,
+    gap: Float,
+): Offset {
+    fun free(spot: Offset): Boolean = others.none { rect ->
+        spot.x < rect.right + gap &&
+            spot.x + size.width > rect.left - gap &&
+            spot.y < rect.bottom + gap &&
+            spot.y + size.height > rect.top - gap
+    }
+
+    val clamped = Offset(
+        desired.x.coerceIn(bounds.left, bounds.right),
+        desired.y.coerceIn(bounds.top, bounds.bottom),
+    )
+    if (free(clamped)) return clamped
+
+    // Grid search outward from the drop point; the first (nearest) free slot wins.
+    val step = 10f
+    var best: Offset? = null
+    var bestDistance = Float.MAX_VALUE
+    var y = bounds.top
+    while (y <= bounds.bottom) {
+        var x = bounds.left
+        while (x <= bounds.right) {
+            val spot = Offset(x, y)
+            if (free(spot)) {
+                val dx = spot.x - desired.x
+                val dy = spot.y - desired.y
+                val distance = dx * dx + dy * dy
+                if (distance < bestDistance) {
+                    bestDistance = distance
+                    best = spot
+                }
+            }
+            x += step
+        }
+        y += step
+    }
+    return best ?: clamped
+}
+
+/**
+ * The home-screen canvas: clock, At a Glance and the card widgets all float,
+ * drag anywhere above the dock, resize from the corner handle, and drop into
+ * the nearest free slot so nothing overlaps. Layout, size and tone persist.
+ */
+@Composable
+internal fun FloatingHomeWidgets(
+    theme: WallpaperTheme,
+    weather: WeatherNow?,
+    battery: BatteryInfo,
+    audio: AudioBandsState,
+    agenda: AgendaEntry?,
+    clockStyle: HomeWidgetStyle,
+    showClockDate: Boolean,
+    enabled: Set<HomeWidgetId>,
+    onDisableWidget: (HomeWidgetId) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+    var editing by remember { mutableStateOf<CanvasItem?>(null) }
+    var customizing by remember { mutableStateOf<CanvasItem?>(null) }
+
+    val items = remember(enabled) {
+        buildList {
+            add(CanvasItem.Clock)
+            if (HomeWidgetId.Glance in enabled) add(CanvasItem.Glance)
+            if (HomeWidgetId.Weather in enabled) add(CanvasItem.Weather)
+            if (HomeWidgetId.Battery in enabled) add(CanvasItem.Battery)
+            if (HomeWidgetId.Visualizer in enabled) add(CanvasItem.Visualizer)
+        }
+    }
+
+    val fractions = remember(items) {
+        mutableStateMapOf<CanvasItem, Offset>().apply {
+            items.forEach { item ->
+                put(
+                    item,
+                    loadWidgetFraction(
+                        context,
+                        item.key,
+                        CanvasDefaultFractions.getValue(item),
+                    ),
+                )
+            }
+        }
+    }
+    val scales = remember(items) {
+        mutableStateMapOf<CanvasItem, Float>().apply {
+            items.forEach { item -> put(item, loadWidgetScale(context, item.key)) }
+        }
+    }
+    val backdrops = remember(items) {
+        mutableStateMapOf<CanvasItem, WidgetBackdrop>().apply {
+            items.forEach { item -> put(item, loadWidgetBackdrop(context, item.key)) }
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier) {
+        val canvasWidth = constraints.maxWidth.toFloat()
+        val canvasHeight = constraints.maxHeight.toFloat()
+        val marginPx = with(density) { 12.dp.toPx() }
+        val reservedBottomPx = with(density) { 168.dp.toPx() }
+        val topPx = WindowInsets.statusBars.getTop(density) + with(density) { 8.dp.toPx() }
+        val bottomEdgePx = canvasHeight - WindowInsets.navigationBars.getBottom(density) -
+            reservedBottomPx
+        val gapPx = with(density) { 10.dp.toPx() }
+
+        fun itemSize(item: CanvasItem): Size {
+            val base = CanvasBaseSizes.getValue(item)
+            val itemScale = scales[item] ?: 1f
+            return Size(
+                with(density) { base.width.toPx() } * itemScale,
+                with(density) { base.height.toPx() } * itemScale,
+            )
+        }
+
+        fun itemBounds(item: CanvasItem): Rect {
+            val size = itemSize(item)
+            return Rect(
+                marginPx,
+                topPx,
+                (canvasWidth - size.width - marginPx).coerceAtLeast(marginPx),
+                (bottomEdgePx - size.height).coerceAtLeast(topPx),
+            )
+        }
+
+        fun itemOffset(item: CanvasItem, fraction: Offset): Offset {
+            val bounds = itemBounds(item)
+            return Offset(
+                bounds.left + (bounds.right - bounds.left) * fraction.x,
+                bounds.top + (bounds.bottom - bounds.top) * fraction.y,
+            )
+        }
+
+        fun fractionAt(item: CanvasItem, spot: Offset): Offset {
+            val bounds = itemBounds(item)
+            return Offset(
+                if (bounds.right > bounds.left) {
+                    ((spot.x - bounds.left) / (bounds.right - bounds.left)).coerceIn(0f, 1f)
+                } else {
+                    0f
+                },
+                if (bounds.bottom > bounds.top) {
+                    ((spot.y - bounds.top) / (bounds.bottom - bounds.top)).coerceIn(0f, 1f)
+                } else {
+                    0f
+                },
+            )
+        }
+
+        fun settle(item: CanvasItem, desired: Offset) {
+            val others = items
+                .filter { it != item }
+                .map { other ->
+                    Rect(itemOffset(other, fractions.getValue(other)), itemSize(other))
+                }
+            val resolved = resolveFreeSpot(
+                desired = desired,
+                size = itemSize(item),
+                bounds = itemBounds(item),
+                others = others,
+                gap = gapPx,
+            )
+            val fraction = fractionAt(item, resolved)
+            fractions[item] = fraction
+            saveWidgetFraction(context, item.key, fraction)
+        }
+
+        if (editing != null) {
+            // Tap anywhere off a widget to leave edit mode.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(editing) {
+                        detectTapGestures {
+                            editing = null
+                            customizing = null
+                        }
+                    },
+            )
+        }
+
+        items.forEach { item ->
+            val itemScale = scales[item] ?: 1f
+            val base = CanvasBaseSizes.getValue(item)
+            DraggableWidget(
+                item = item,
+                theme = theme,
+                size = DpSize(base.width * itemScale, base.height * itemScale),
+                scale = itemScale,
+                bounds = itemBounds(item),
+                fraction = fractions[item] ?: CanvasDefaultFractions.getValue(item),
+                editing = editing == item,
+                onLongPress = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    editing = item
+                    customizing = item
+                },
+                onExitEdit = {
+                    if (editing == item) editing = null
+                    if (customizing == item) customizing = null
+                },
+                onRemove = {
+                    editing = null
+                    customizing = null
+                    item.asWidget()?.let(onDisableWidget)
+                },
+                onScale = { next ->
+                    val clamped = next.coerceIn(MinWidgetScale, MaxWidgetScale)
+                    scales[item] = clamped
+                    saveWidgetScale(context, item.key, clamped)
+                },
+                onPlace = { desired -> settle(item, desired) },
+                onScaleDone = {
+                    settle(item, itemOffset(item, fractions.getValue(item)))
+                    saveWidgetScale(context, item.key, scales[item] ?: 1f)
+                },
+            ) {
+                CanvasItemContent(
+                    item = item,
+                    theme = theme,
+                    weather = weather,
+                    battery = battery,
+                    audio = audio,
+                    agenda = agenda,
+                    clockStyle = clockStyle,
+                    showClockDate = showClockDate,
+                    scale = itemScale,
+                    backdrop = backdrops[item] ?: WidgetBackdrop.Filled,
+                )
+            }
+        }
+
+        customizing?.let { item ->
+            WidgetTuneSheet(
+                theme = theme,
+                item = item,
+                backdrop = backdrops[item] ?: WidgetBackdrop.Filled,
+                scale = scales[item] ?: 1f,
+                onBackdrop = { option ->
+                    backdrops[item] = option
+                    saveWidgetBackdrop(context, item.key, option)
+                },
+                onScale = { preset ->
+                    val clamped = preset.coerceIn(MinWidgetScale, MaxWidgetScale)
+                    scales[item] = clamped
+                    saveWidgetScale(context, item.key, clamped)
+                    settle(item, itemOffset(item, fractions.getValue(item)))
+                },
+                onResetPosition = {
+                    val fallback = CanvasDefaultFractions.getValue(item)
+                    fractions[item] = fallback
+                    saveWidgetFraction(context, item.key, fallback)
+                },
+                onRemove = {
+                    editing = null
+                    customizing = null
+                    item.asWidget()?.let(onDisableWidget)
+                },
+                onDone = {
+                    editing = null
+                    customizing = null
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 96.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CanvasItemContent(
+    item: CanvasItem,
+    theme: WallpaperTheme,
+    weather: WeatherNow?,
+    battery: BatteryInfo,
+    audio: AudioBandsState,
+    agenda: AgendaEntry?,
+    clockStyle: HomeWidgetStyle,
+    showClockDate: Boolean,
+    scale: Float,
+    backdrop: WidgetBackdrop,
+) {
+    val borderColor = theme.inkColor.copy(alpha = 0.16f)
+    when (item) {
+        CanvasItem.Clock -> HomeClockWidget(
+            style = clockStyle,
+            theme = theme,
+            showDateLabel = showClockDate,
+            numberScale = scale,
+            modifier = Modifier.fillMaxSize(),
+        )
+        CanvasItem.Glance -> Surface(
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(50),
+            color = theme.widgetLightTone().copy(alpha = backdrop.fillAlpha),
+            border = if (backdrop.showsBorder) BorderStroke(1.dp, borderColor) else null,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                AtAGlanceWidget(
+                    theme = theme,
+                    weather = weather,
+                    agenda = agenda,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        CanvasItem.Weather -> WeatherPillCard(
+            theme = theme,
+            weather = weather,
+            backdrop = backdrop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        CanvasItem.Battery -> BatteryCloverCard(
+            theme = theme,
+            battery = battery,
+            backdrop = backdrop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        CanvasItem.Visualizer -> AudioVisualizerCard(
+            theme = theme,
+            state = audio,
+            backdrop = backdrop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/** Long-press panel: backdrop tone, size presets, position reset, remove. */
+@Composable
+private fun WidgetTuneSheet(
+    theme: WallpaperTheme,
+    item: CanvasItem,
+    backdrop: WidgetBackdrop,
+    scale: Float,
+    onBackdrop: (WidgetBackdrop) -> Unit,
+    onScale: (Float) -> Unit,
+    onResetPosition: () -> Unit,
+    onRemove: () -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(28.dp),
+        color = theme.containerColor,
+        shadowElevation = 18.dp,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = theme.inkColor,
+                    )
+                    Text(
+                        text = "Drag to move · corner handle to resize",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = theme.inkColor.copy(alpha = 0.55f),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(theme.rowColor)
+                        .clickable(onClick = onDone),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Done",
+                        tint = theme.inkColor.copy(alpha = 0.6f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            if (item.hasBackdrop) {
+                Spacer(Modifier.height(14.dp))
+                SectionLabel("Background", theme)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    WidgetBackdrop.entries.forEach { option ->
+                        TuneChip(
+                            theme = theme,
+                            label = option.label,
+                            selected = option == backdrop,
+                            onClick = { onBackdrop(option) },
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            SectionLabel("Size", theme)
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    "Small" to 0.78f,
+                    "Normal" to 1f,
+                    "Large" to 1.3f,
+                ).forEach { (label, preset) ->
+                    TuneChip(
+                        theme = theme,
+                        label = label,
+                        selected = kotlin.math.abs(scale - preset) < 0.06f,
+                        onClick = { onScale(preset) },
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            TuneRow(
+                theme = theme,
+                label = "Reset position",
+                icon = Icons.Outlined.Refresh,
+                tint = theme.inkColor.copy(alpha = 0.72f),
+                onClick = onResetPosition,
+            )
+            if (item.removable) {
+                TuneRow(
+                    theme = theme,
+                    label = "Remove widget",
+                    icon = Icons.Outlined.Delete,
+                    tint = theme.accentColor,
+                    onClick = onRemove,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String, theme: WallpaperTheme) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+        color = theme.inkColor.copy(alpha = 0.6f),
+    )
+}
+
+@Composable
+private fun TuneChip(
+    theme: WallpaperTheme,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(50),
+        color = if (selected) theme.accentColor else theme.rowColor,
+        border = BorderStroke(
+            1.dp,
+            if (selected) Color.Transparent else theme.inkColor.copy(alpha = 0.12f),
+        ),
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = if (selected) theme.containerColor else theme.inkColor,
+        )
+    }
+}
+
+@Composable
+private fun TuneRow(
+    theme: WallpaperTheme,
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = tint,
+        )
+    }
+}
+
+@Composable
+private fun DraggableWidget(
+    item: CanvasItem,
+    theme: WallpaperTheme,
+    size: DpSize,
+    scale: Float,
+    bounds: Rect,
+    fraction: Offset,
+    editing: Boolean,
+    onLongPress: () -> Unit,
+    onExitEdit: () -> Unit,
+    onRemove: () -> Unit,
+    onScale: (Float) -> Unit,
+    onPlace: (Offset) -> Unit,
+    onScaleDone: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val minX = bounds.left
+    val maxX = bounds.right.coerceAtLeast(minX)
+    val minY = bounds.top
+    val maxY = bounds.bottom.coerceAtLeast(minY)
+    val target = Offset(
+        minX + (maxX - minX) * fraction.x,
+        minY + (maxY - minY) * fraction.y,
+    )
+    val density = LocalDensity.current
+    // Gesture scratch space; read only from pointer callbacks.
+    val resizeState = remember { FloatArray(3) }
+    val scope = rememberCoroutineScope()
+    val offset = remember { Animatable(target, Offset.VectorConverter) }
+    var dragging by remember { mutableStateOf(false) }
+    var resizing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(target) {
+        offset.animateTo(
+            targetValue = target,
+            animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow),
+        )
+    }
+
+    val dragScale by animateFloatAsState(
+        targetValue = if (dragging) 1.05f else 1f,
+        animationSpec = spring(dampingRatio = 0.36f, stiffness = Spring.StiffnessMediumLow),
+        label = "widgetDragScale",
+    )
+    val wiggle = rememberInfiniteTransition(label = "widgetWiggle")
+    val wiggleRotation by wiggle.animateFloat(
+        initialValue = -1.2f,
+        targetValue = 1.2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 280, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "widgetWiggleRotation",
+    )
+
+    Box(
+        modifier = Modifier
+            .offset {
+                IntOffset(offset.value.x.roundToInt(), offset.value.y.roundToInt())
+            }
+            .size(size)
+            .zIndex(if (dragging || resizing || editing) 2f else 1f)
+            .graphicsLayer {
+                scaleX = dragScale
+                scaleY = dragScale
+                rotationZ = if (editing) wiggleRotation else 0f
+            }
+            .then(
+                if (editing) {
+                    Modifier.border(
+                        width = 1.5.dp,
+                        color = theme.accentColor.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(26.dp),
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .pointerInput(item, minX, maxX, minY, maxY) {
+                detectDragGestures(
+                    onDragStart = {
+                        // Keep the corner handle usable while editing.
+                        if (!resizing) {
+                            dragging = true
+                            onExitEdit()
+                        }
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (resizing) return@detectDragGestures
+                        change.consume()
+                        val next = Offset(
+                            (offset.value.x + dragAmount.x).coerceIn(minX, maxX),
+                            (offset.value.y + dragAmount.y).coerceIn(minY, maxY),
+                        )
+                        scope.launch { offset.snapTo(next) }
+                    },
+                    onDragEnd = {
+                        if (!resizing) {
+                            dragging = false
+                            onPlace(offset.value)
+                        }
+                    },
+                    onDragCancel = {
+                        dragging = false
+                        scope.launch {
+                            offset.animateTo(
+                                targetValue = target,
+                                animationSpec = spring(
+                                    dampingRatio = 0.5f,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                ),
+                            )
+                        }
+                    },
+                )
+            }
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { if (editing) onExitEdit() },
+                onLongClick = onLongPress,
+            ),
+    ) {
+        content()
+
+        if (editing) {
+            // Remove badge, top-left so it never fights the resize handle.
+            if (item.removable) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = (-8).dp, y = (-8).dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(theme.inkColor.copy(alpha = 0.9f))
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Remove widget",
+                        tint = theme.containerColor,
+                        modifier = Modifier.size(15.dp),
+                    )
+                }
+            }
+
+            // Resize handle, bottom-right.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 6.dp, y = 6.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(theme.accentColor)
+                    .pointerInput(item) {
+                        detectDragGestures(
+                            onDragStart = {
+                                resizing = true
+                                resizeState[0] = scale
+                                resizeState[1] = with(density) { size.width.toPx() }
+                                    .coerceAtLeast(1f)
+                                resizeState[2] = 0f
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                resizeState[2] += amount.x + amount.y * 0.5f
+                                onScale(
+                                    resizeState[0] * (1f + resizeState[2] / resizeState[1]),
+                                )
+                            },
+                            onDragEnd = {
+                                resizing = false
+                                onScaleDone()
+                            },
+                            onDragCancel = {
+                                resizing = false
+                                onScaleDone()
+                            },
+                        )
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.OpenInFull,
+                    contentDescription = "Resize widget",
+                    tint = theme.containerColor,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+    }
+}

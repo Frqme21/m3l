@@ -9,6 +9,9 @@ import android.net.Uri
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,6 +19,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +70,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -647,6 +653,13 @@ private fun GoogleSearchBar(
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val iconColor = contentColor.copy(alpha = 0.7f)
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.32f, stiffness = Spring.StiffnessMedium),
+        label = "searchPillPress",
+    )
 
     LaunchedEffect(focusToken) {
         if (focusToken > 0) focusRequester.requestFocus()
@@ -655,7 +668,15 @@ private fun GoogleSearchBar(
     Surface(
         modifier = modifier
             .height(56.dp)
-            .clickable(onClickLabel = "Search apps") {
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClickLabel = "Search apps",
+            ) {
                 if (onClick != null) onClick() else focusRequester.requestFocus()
             },
         shape = CircleShape,

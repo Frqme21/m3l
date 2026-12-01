@@ -1,6 +1,9 @@
 package frqme.isa.m3l
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -26,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -96,12 +100,23 @@ private fun DockIcon(
     modifier: Modifier = Modifier,
 ) {
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var pressed by remember { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.84f else 1f,
+        animationSpec = spring(dampingRatio = 0.32f, stiffness = Spring.StiffnessMedium),
+        label = "dockPressScale",
+    )
 
     Box(
         modifier = modifier
             .onGloballyPositioned { coordinates = it }
             .pointerInput(app.packageName) {
                 detectTapGestures(
+                    onPress = {
+                        pressed = true
+                        tryAwaitRelease()
+                        pressed = false
+                    },
                     onTap = { onClick(app.packageName) },
                     onLongPress = { position ->
                         val windowPosition = coordinates?.localToWindow(position) ?: position
@@ -116,7 +131,12 @@ private fun DockIcon(
             useThemedIcons = useThemedIcons,
             themedBackground = iconBackground,
             themedForeground = iconForeground,
-            modifier = Modifier.size(56.dp),
+            modifier = Modifier
+                .size(56.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                },
         )
     }
 }
@@ -136,6 +156,10 @@ internal fun HomePageIndicator(
             val selected = page == currentPage
             val width by animateDpAsState(
                 targetValue = if (selected) 16.dp else 6.dp,
+                animationSpec = spring(
+                    dampingRatio = 0.42f,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
                 label = "pageDotWidth",
             )
             Box(

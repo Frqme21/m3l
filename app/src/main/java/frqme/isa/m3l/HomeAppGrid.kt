@@ -1,5 +1,6 @@
 package frqme.isa.m3l
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -23,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun HomeAppGrid(
@@ -204,13 +207,32 @@ internal fun rememberAppIconGesture(
     val currentOnDragStart by rememberUpdatedState(onDragStart)
     val currentOnDragMove by rememberUpdatedState(onDragMove)
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    // A small, springy squash on touch: the icon leans into the finger and
+    // bounces back when it lifts.
+    val pressScale = remember { Animatable(1f) }
+    val pressScope = rememberCoroutineScope()
+    fun press() {
+        pressScope.launch {
+            pressScale.animateTo(0.86f, spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessHigh))
+        }
+    }
+    fun release() {
+        pressScope.launch {
+            pressScale.animateTo(1f, spring(dampingRatio = 0.3f, stiffness = Spring.StiffnessMedium))
+        }
+    }
 
     return Modifier
         .onGloballyPositioned { coordinates = it }
+        .graphicsLayer {
+            scaleX = pressScale.value
+            scaleY = pressScale.value
+        }
         .pointerInput(key) {
             awaitPointerEventScope {
                 while (true) {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    press()
                     val start = down.position
                     var lastWindowPosition = coordinates?.localToWindow(start) ?: start
                     var tapped = false
@@ -231,6 +253,7 @@ internal fun rememberAppIconGesture(
                             }
                         }
                     } == null
+                    release()
                     if (tapped) {
                         currentOnClick()
                         continue

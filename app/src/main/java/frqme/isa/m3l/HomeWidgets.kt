@@ -7,6 +7,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +28,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -130,15 +134,18 @@ internal fun HomeClockWidget(
     style: HomeWidgetStyle,
     theme: WallpaperTheme,
     modifier: Modifier = Modifier,
+    showDateLabel: Boolean = true,
+    numberScale: Float = 1f,
 ) {
     val display = rememberClockDisplay()
     when (style) {
-        HomeWidgetStyle.Digital -> DigitalClockWidget(display, theme, modifier)
+        HomeWidgetStyle.Digital ->
+            DigitalClockWidget(display, theme, modifier, showDateLabel, numberScale)
         HomeWidgetStyle.Analog -> AnalogClockWidget(display, theme, modifier)
     }
 }
 
-private val StackedClockFont = FontFamily(
+internal val StackedClockFont = FontFamily(
     Font(R.font.plus_jakarta_sans_black, FontWeight.Black),
 )
 
@@ -149,6 +156,8 @@ private fun DigitalClockWidget(
     display: ClockDisplay,
     theme: WallpaperTheme,
     modifier: Modifier = Modifier,
+    showDateLabel: Boolean = true,
+    numberScale: Float = 1f,
 ) {
     val colorSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Color>()
     // Lighter lavender/periwinkle and a slightly deeper blue/violet, both pulled
@@ -179,8 +188,8 @@ private fun DigitalClockWidget(
     val numberStyle = MaterialTheme.typography.displayLarge.copy(
         fontFamily = StackedClockFont,
         fontWeight = FontWeight.Black,
-        fontSize = 96.sp,
-        lineHeight = 82.sp,
+        fontSize = 96.sp * numberScale,
+        lineHeight = 82.sp * numberScale,
         letterSpacing = (-4).sp,
         fontFeatureSettings = "tnum",
         textAlign = TextAlign.Center,
@@ -200,22 +209,24 @@ private fun DigitalClockWidget(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "${display.weekday} ${display.day}",
-                style = labelStyle,
-                color = labelColor.copy(alpha = 0.8f),
-            )
-            display.period?.let { period ->
+        if (showDateLabel) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "· $period",
-                    modifier = Modifier.padding(start = 6.dp),
+                    text = "${display.weekday} ${display.day}",
                     style = labelStyle,
-                    color = labelColor.copy(alpha = 0.5f),
+                    color = labelColor.copy(alpha = 0.8f),
                 )
+                display.period?.let { period ->
+                    Text(
+                        text = "· $period",
+                        modifier = Modifier.padding(start = 6.dp),
+                        style = labelStyle,
+                        color = labelColor.copy(alpha = 0.5f),
+                    )
+                }
             }
+            Spacer(Modifier.height(2.dp))
         }
-        Spacer(Modifier.height(2.dp))
         StackedClockDigits(
             digits = digits,
             colors = digitColors,
@@ -355,7 +366,9 @@ private fun AnalogClockWidget(
 internal fun WidgetPickerSheet(
     theme: WallpaperTheme,
     selected: HomeWidgetStyle,
+    enabledWidgets: Set<HomeWidgetId>,
     onSelect: (HomeWidgetStyle) -> Unit,
+    onToggleWidget: (HomeWidgetId, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -367,6 +380,7 @@ internal fun WidgetPickerSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
         ) {
@@ -403,7 +417,76 @@ internal fun WidgetPickerSheet(
                 selected = selected == HomeWidgetStyle.Analog,
                 onClick = { onSelect(HomeWidgetStyle.Analog) },
             )
+
+            Spacer(Modifier.height(24.dp))
+
+            Text(
+                text = "Home widgets",
+                style = MaterialTheme.typography.titleMedium,
+                color = theme.inkColor,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "Add colour-tinted widgets to your home screen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = theme.inkColor.copy(alpha = 0.6f),
+            )
+            Spacer(Modifier.height(10.dp))
+
+            HomeWidgetId.entries.forEach { widget ->
+                WidgetToggle(
+                    widget = widget,
+                    theme = theme,
+                    enabled = widget in enabledWidgets,
+                    onToggle = { onToggleWidget(widget, it) },
+                )
+                Spacer(Modifier.height(8.dp))
+            }
         }
+    }
+}
+
+@Composable
+private fun WidgetToggle(
+    widget: HomeWidgetId,
+    theme: WallpaperTheme,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(theme.rowColor.copy(alpha = 0.55f))
+            .clickable { onToggle(!enabled) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = widget.label,
+                style = MaterialTheme.typography.titleSmall,
+                color = theme.inkColor,
+            )
+            Text(
+                text = widget.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = theme.inkColor.copy(alpha = 0.6f),
+                maxLines = 2,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = enabled,
+            onCheckedChange = onToggle,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = theme.containerColor,
+                checkedTrackColor = theme.accentColor,
+                uncheckedThumbColor = theme.rowColor,
+                uncheckedTrackColor = theme.inkColor.copy(alpha = 0.18f),
+                uncheckedBorderColor = theme.inkColor.copy(alpha = 0.24f),
+            ),
+        )
     }
 }
 
@@ -555,10 +638,10 @@ private fun MiniDigit(
     )
 }
 
-private val WallpaperTheme.onWallpaperInk: Color
+internal val WallpaperTheme.onWallpaperInk: Color
     get() = if (base.first().luminance() > 0.55f) inkColor else rowColor
 
-private fun scallopedCirclePath(
+internal fun scallopedCirclePath(
     center: Offset,
     radius: Float,
     lobes: Int = 12,
