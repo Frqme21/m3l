@@ -10,7 +10,7 @@ A minimal, gesture-first home launcher for Android.
 [![Android](https://img.shields.io/badge/Android-35+-498aed?logo=android)](https://developer.android.com/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin)](https://kotlinlang.org/)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-UI-42A5F5?logo=android)](https://developer.android.com/compose)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-blue.svg)](LICENSE)
 
 ---
 
@@ -72,14 +72,14 @@ M3L is a personal launcher built for speed and calm. It keeps the essentials —
 
 > The release APK is signed with its own key. If a debug build is already installed, uninstall it first, then install the release APK.
 
-**SHA-256:** `6681ba743aa36116048a7712dcd06a553740bc062280b9b4983d9fa3c718d302`
+**SHA-256:** `8d13bae44aad7284bd3a66628b1f30db7cd7e7392dc3796d78c49e9b53db1ae8`
 
 <details>
 <summary>Verify the download</summary>
 
 ```bash
 sha256sum m3l-v1.0.0.apk
-# 6681ba743aa36116048a7712dcd06a553740bc062280b9b4983d9fa3c718d302  m3l-v1.0.0.apk
+# 8d13bae44aad7284bd3a66628b1f30db7cd7e7392dc3796d78c49e9b53db1ae8  m3l-v1.0.0.apk
 ```
 
 </details>
@@ -132,7 +132,9 @@ Please keep release signing material (`keystore.properties`, `*.jks`, `*.keystor
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0) — see [LICENSE](LICENSE).
+
+> **NonCommercial:** You may use, modify, and share M3L freely for non-commercial purposes. If you redistribute or adapt it, you must give attribution and license your contributions under the same terms.
 
 ---
 
