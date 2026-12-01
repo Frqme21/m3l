@@ -6,6 +6,9 @@ build/
 
 # Android local configuration
 local.properties
+keystore.properties
+*.jks
+*.keystore
 
 # IntelliJ / Android Studio
 .idea/
