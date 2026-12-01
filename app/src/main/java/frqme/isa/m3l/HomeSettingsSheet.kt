@@ -42,6 +42,7 @@ internal fun HomeSettingsSheet(
     theme: WallpaperTheme,
     useThemedIcons: Boolean,
     onUseThemedIconsChange: (Boolean) -> Unit,
+    onOpenWallpaperManager: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -60,6 +61,49 @@ internal fun HomeSettingsSheet(
                 style = MaterialTheme.typography.headlineSmall,
                 color = theme.inkColor,
             )
+
+            Spacer(Modifier.height(24.dp))
+
+            Text(
+                text = "Wallpaper",
+                style = MaterialTheme.typography.titleSmall,
+                color = theme.accentColor,
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            IconPackOption(
+                label = "Manage wallpapers",
+                theme = theme,
+                selected = false,
+                showRadio = false,
+                onClick = onOpenWallpaperManager,
+            )
+
+            Spacer(Modifier.height(24.dp))
+
+            Text(
+                text = "Style",
+                style = MaterialTheme.typography.titleSmall,
+                color = theme.accentColor,
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(theme.rowColor.copy(alpha = 0.55f))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Theme, icons and shape options are coming soon.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = theme.inkColor.copy(alpha = 0.55f),
+                )
+            }
 
             Spacer(Modifier.height(24.dp))
 
@@ -95,6 +139,7 @@ private fun IconPackOption(
     label: String,
     theme: WallpaperTheme,
     selected: Boolean,
+    showRadio: Boolean = true,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(16.dp)
@@ -119,13 +164,21 @@ private fun IconPackOption(
             color = theme.inkColor,
             modifier = Modifier.weight(1f),
         )
-        RadioButton(
-            selected = selected,
-            onClick = onClick,
-            colors = RadioButtonDefaults.colors(
-                selectedColor = theme.accentColor,
-                unselectedColor = theme.inkColor.copy(alpha = 0.4f),
-            ),
-        )
+        if (showRadio) {
+            RadioButton(
+                selected = selected,
+                onClick = onClick,
+                colors = RadioButtonDefaults.colors(
+                    selectedColor = theme.accentColor,
+                    unselectedColor = theme.inkColor.copy(alpha = 0.4f),
+                ),
+            )
+        } else {
+            Text(
+                text = "Manage",
+                style = MaterialTheme.typography.labelLarge,
+                color = theme.accentColor,
+            )
+        }
     }
 }

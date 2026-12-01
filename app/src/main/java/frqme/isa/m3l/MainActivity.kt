@@ -156,7 +156,12 @@ fun M3LScreen() {
     var useThemedIcons by remember { mutableStateOf(loadThemedIcons(context)) }
     val drawerState = remember { AnchoredDraggableState(DrawerValue.Closed) }
     var searchFocusToken by remember { mutableIntStateOf(0) }
-    var selectedThemeIndex by remember { mutableIntStateOf(0) }
+    var wallpapers by remember { mutableStateOf(loadWallpapers(context)) }
+    var selectedWallpaperId by remember {
+        mutableStateOf(loadSelectedWallpaper(context, wallpapers).id)
+    }
+    var wallpaperSlots by remember { mutableStateOf(loadWallpaperSlots(context, wallpapers)) }
+    var wallpaperManagerOpen by remember { mutableStateOf(false) }
     var touchOffset by remember { mutableStateOf(Offset.Zero) }
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
 
@@ -237,7 +242,9 @@ fun M3LScreen() {
     var dragItem by remember { mutableStateOf<DragItem?>(null) }
     var dragPosition by remember { mutableStateOf(Offset.Zero) }
 
-    val selectedTheme = WallpaperThemes[selectedThemeIndex]
+    val selectedWallpaper = wallpapers.firstOrNull { it.id == selectedWallpaperId }
+        ?: wallpapers.first()
+    val selectedTheme = selectedWallpaper.theme
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val hapticFeedback = LocalHapticFeedback.current
@@ -515,6 +522,17 @@ fun M3LScreen() {
         saveThemedIcons(context, enabled)
     }
 
+    fun applyWallpaper(wallpaper: HomeWallpaper) {
+        selectedWallpaperId = wallpaper.id
+        saveSelectedWallpaper(context, wallpaper.id)
+    }
+
+    fun setWallpaperSlots(next: List<String>) {
+        val trimmed = next.distinct().take(WallpaperSlotCount)
+        wallpaperSlots = trimmed
+        saveWallpaperSlots(context, trimmed)
+    }
+
     fun toggleDock(app: AppInfo) {
         val next = dockItems.toMutableList()
         val current = next.indexOf(app.packageName)
@@ -654,7 +672,7 @@ fun M3LScreen() {
                     )
                     .hazeSource(state = hazeState),
             ) {
-                Wallpaper(theme = selectedTheme, modifier = Modifier.fillMaxSize())
+                WallpaperCanvas(selectedWallpaper, Modifier.fillMaxSize())
                 HorizontalPager(
                     state = pagerState,
                     userScrollEnabled = !dragActive,
@@ -794,8 +812,17 @@ fun M3LScreen() {
             ) {
                 HomeContextMenu(
                     selectedTheme = selectedTheme,
-                    selectedIndex = selectedThemeIndex,
-                    onSelectTheme = { selectedThemeIndex = it },
+                    wallpapers = wallpaperSlots.mapNotNull { id ->
+                        wallpapers.firstOrNull { it.id == id }
+                    },
+                    selectedWallpaperId = selectedWallpaper.id,
+                    onSelectWallpaper = { id ->
+                        wallpapers.firstOrNull { it.id == id }?.let { applyWallpaper(it) }
+                    },
+                    onWallpaperManager = {
+                        menuOpen = false
+                        wallpaperManagerOpen = true
+                    },
                     onStub = { label -> showStub(label) },
                     onWidgets = {
                         menuOpen = false
@@ -1035,7 +1062,52 @@ fun M3LScreen() {
                     theme = selectedTheme,
                     useThemedIcons = useThemedIcons,
                     onUseThemedIconsChange = { enabled -> setThemedIcons(enabled) },
+                    onOpenWallpaperManager = {
+                        settingsOpen = false
+                        wallpaperManagerOpen = true
+                    },
                     onDismiss = { settingsOpen = false },
+                )
+            }
+
+            if (wallpaperManagerOpen) {
+                WallpaperManagerSheet(
+                    theme = selectedTheme,
+                    wallpapers = wallpapers,
+                    slots = wallpaperSlots,
+                    selectedId = selectedWallpaper.id,
+                    onSelect = { wallpaper -> applyWallpaper(wallpaper) },
+                    onSlotsChange = { next -> setWallpaperSlots(next) },
+                    onImport = { wallpaper ->
+                        val next = wallpapers + wallpaper
+                        wallpapers = next
+                        saveWallpapers(context, next)
+                        if (wallpaperSlots.size < WallpaperSlotCount) {
+                            setWallpaperSlots(wallpaperSlots + wallpaper.id)
+                        }
+                        applyWallpaper(wallpaper)
+                    },
+                    onRemove = { wallpaper ->
+                        if (wallpapers.size > 1) {
+                            val next = wallpapers - wallpaper
+                            wallpapers = next
+                            saveWallpapers(context, next)
+                            deleteWallpaperFile(wallpaper)
+                            setWallpaperSlots(wallpaperSlots.filter { it != wallpaper.id })
+                            if (selectedWallpaper.id == wallpaper.id) {
+                                applyWallpaper(next.first())
+                            }
+                        }
+                    },
+                    onMove = { from, to ->
+                        if (from in wallpapers.indices && to in wallpapers.indices) {
+                            val list = wallpapers.toMutableList()
+                            list.add(to, list.removeAt(from))
+                            wallpapers = list
+                            saveWallpapers(context, list)
+                        }
+                    },
+                    onDismiss = { wallpaperManagerOpen = false },
                 )
             }
 
@@ -1065,39 +1137,12 @@ fun M3LScreen() {
 }
 
 @Composable
-private fun Wallpaper(theme: WallpaperTheme, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.layout.Box(
-        modifier = modifier.drawBehind {
-            val minDimension = minOf(size.width, size.height)
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = theme.base,
-                    start = Offset.Zero,
-                    end = Offset(size.width, size.height),
-                ),
-            )
-            theme.glows.forEach { glow ->
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            glow.color.copy(alpha = glow.alpha),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * glow.x, size.height * glow.y),
-                        radius = minDimension * glow.radius,
-                    ),
-                    blendMode = BlendMode.Screen,
-                )
-            }
-        },
-    )
-}
-
-@Composable
 private fun HomeContextMenu(
     selectedTheme: WallpaperTheme,
-    selectedIndex: Int,
-    onSelectTheme: (Int) -> Unit,
+    wallpapers: List<HomeWallpaper>,
+    selectedWallpaperId: String,
+    onSelectWallpaper: (String) -> Unit,
+    onWallpaperManager: () -> Unit,
     onStub: (String) -> Unit,
     onWidgets: () -> Unit,
     onSettings: () -> Unit,
@@ -1146,13 +1191,13 @@ private fun HomeContextMenu(
                 ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                WallpaperThemes.forEachIndexed { themeIndex, theme ->
-                    GradientThumb(
-                        theme = theme,
-                        selected = selectedIndex == themeIndex,
+                wallpapers.forEach { wallpaper ->
+                    WallpaperThumb(
+                        wallpaper = wallpaper,
+                        selected = selectedWallpaperId == wallpaper.id,
                         accentColor = accentColor,
                         widthSpec = widthSpec,
-                        onClick = { onSelectTheme(themeIndex) },
+                        onClick = { onSelectWallpaper(wallpaper.id) },
                     )
                 }
             }
@@ -1173,7 +1218,7 @@ private fun HomeContextMenu(
                 shape = pillShape,
                 rowColor = rowColor,
                 inkColor = inkColor,
-                onClick = { onStub("Wallpaper & style") },
+                onClick = onWallpaperManager,
             )
             Spacer(Modifier.height(2.dp))
             MenuPill(
@@ -1207,8 +1252,8 @@ private fun HomeContextMenu(
 }
 
 @Composable
-private fun GradientThumb(
-    theme: WallpaperTheme,
+private fun WallpaperThumb(
+    wallpaper: HomeWallpaper,
     selected: Boolean,
     accentColor: Color,
     widthSpec: androidx.compose.animation.core.FiniteAnimationSpec<Dp>,
@@ -1221,24 +1266,18 @@ private fun GradientThumb(
         label = "thumbnailWidth",
     )
 
-    val finalModifier = modifier.width(width)
-
     androidx.compose.foundation.layout.Box(
-        modifier = finalModifier
+        modifier = modifier
+            .width(width)
             .height(88.dp)
             .clip(RoundedCornerShape(16.dp))
-            .drawBehind {
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colors = theme.base,
-                        start = Offset.Zero,
-                        end = Offset(0f, size.height),
-                    ),
-                )
-            }
-            .clickable(onClickLabel = "Use ${theme.name} wallpaper", onClick = onClick),
+            .clickable(
+                onClickLabel = "Use ${wallpaper.name} wallpaper",
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
+        WallpaperPreview(wallpaper = wallpaper, modifier = Modifier.fillMaxSize())
         if (selected) {
             androidx.compose.foundation.layout.Box(
                 modifier = Modifier
@@ -1377,73 +1416,3 @@ internal data class Glow(
     val alpha: Float,
 )
 
-private val WallpaperThemes = listOf(
-    WallpaperTheme(
-        name = "Aurora",
-        base = listOf(
-            Color(0xFF071A33),
-            Color(0xFF253B86),
-            Color(0xFF5B3FA8),
-        ),
-        glows = listOf(
-            Glow(Color(0xFF4FE0CC), 0.12f, 0.16f, 0.78f, 0.52f),
-            Glow(Color(0xFFC07AFF), 0.88f, 0.38f, 0.82f, 0.46f),
-            Glow(Color(0xFF5B8CFF), 0.46f, 0.92f, 0.86f, 0.38f),
-        ),
-        containerColor = Color(0xFFE8DEF8),
-        rowColor = Color(0xFFF6EDFF),
-        inkColor = Color(0xFF1E1B2E),
-        accentColor = Color(0xFF6750A4),
-    ),
-    WallpaperTheme(
-        name = "Sunset",
-        base = listOf(
-            Color(0xFF241044),
-            Color(0xFF7A2D82),
-            Color(0xFFC94F67),
-        ),
-        glows = listOf(
-            Glow(Color(0xFFFFB36B), 0.82f, 0.18f, 0.72f, 0.58f),
-            Glow(Color(0xFFFF6F91), 0.18f, 0.46f, 0.80f, 0.48f),
-            Glow(Color(0xFF9B6BFF), 0.58f, 0.94f, 0.88f, 0.38f),
-        ),
-        containerColor = Color(0xFFF9DED7),
-        rowColor = Color(0xFFFFF1EB),
-        inkColor = Color(0xFF3B1A15),
-        accentColor = Color(0xFFC2410C),
-    ),
-    WallpaperTheme(
-        name = "Lagoon",
-        base = listOf(
-            Color(0xFF032336),
-            Color(0xFF0A6878),
-            Color(0xFF1F9E9F),
-        ),
-        glows = listOf(
-            Glow(Color(0xFF5FF3D0), 0.16f, 0.22f, 0.76f, 0.54f),
-            Glow(Color(0xFF4DB8FF), 0.86f, 0.42f, 0.84f, 0.50f),
-            Glow(Color(0xFFB8F28A), 0.52f, 0.90f, 0.82f, 0.36f),
-        ),
-        containerColor = Color(0xFFD4F3DF),
-        rowColor = Color(0xFFEBFBF0),
-        inkColor = Color(0xFF123B2A),
-        accentColor = Color(0xFF16A34A),
-    ),
-    WallpaperTheme(
-        name = "Orchid",
-        base = listOf(
-            Color(0xFF1B0D33),
-            Color(0xFF552884),
-            Color(0xFFA854A0),
-        ),
-        glows = listOf(
-            Glow(Color(0xFFE29BFF), 0.20f, 0.20f, 0.74f, 0.52f),
-            Glow(Color(0xFFFFB0A6), 0.84f, 0.44f, 0.78f, 0.44f),
-            Glow(Color(0xFF7C6BFF), 0.48f, 0.92f, 0.86f, 0.40f),
-        ),
-        containerColor = Color(0xFFF5D9F3),
-        rowColor = Color(0xFFFFF0FC),
-        inkColor = Color(0xFF3B1E3A),
-        accentColor = Color(0xFFA854A0),
-    ),
-)

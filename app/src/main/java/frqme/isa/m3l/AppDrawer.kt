@@ -145,7 +145,8 @@ internal fun AppDrawer(
         label = "drawerAccentColor",
     )
     val themedIconBackground = theme.rowColor.toArgb()
-    val themedIconForeground = theme.accentColor.toArgb()
+    // Themed icons stay monochrome: a neutral ink glyph, never the accent hue.
+    val themedIconForeground = theme.inkColor.toArgb()
 
     val visibleApps = remember(query, apps) {
         val filter = query.trim()

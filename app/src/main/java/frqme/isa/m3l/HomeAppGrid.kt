@@ -72,7 +72,8 @@ internal fun HomeAppGrid(
 ) {
     val appByPackage = remember(apps) { apps.associateBy { it.packageName } }
     val iconBackground = theme.rowColor.toArgb()
-    val iconForeground = theme.accentColor.toArgb()
+    // Themed icons stay monochrome: a neutral ink glyph, never the accent hue.
+    val iconForeground = theme.inkColor.toArgb()
     // Slot state is global across pages; this grid only renders a single page.
     val localHoverIndex = hoverIndex - pageOffset
     val localDragSourceSlot = dragSourceSlot - pageOffset
@@ -361,7 +362,8 @@ internal fun FolderPreview(
     useThemedIcons: Boolean,
 ) {
     val iconBackground = theme.rowColor.toArgb()
-    val iconForeground = theme.accentColor.toArgb()
+    // Themed icons stay monochrome: a neutral ink glyph, never the accent hue.
+    val iconForeground = theme.inkColor.toArgb()
     val previewApps = remember(folder.packageNames, appByPackage) {
         folder.packageNames.mapNotNull { appByPackage[it] }.take(4)
     }
@@ -429,7 +431,8 @@ internal fun DraggingAppPreview(
 ) {
     val density = LocalDensity.current
     val iconBackground = theme.rowColor.toArgb()
-    val iconForeground = theme.accentColor.toArgb()
+    // Themed icons stay monochrome: a neutral ink glyph, never the accent hue.
+    val iconForeground = theme.inkColor.toArgb()
     val halfWidth = with(density) { 36.dp.toPx() }
     val topOffset = with(density) { 24.dp.toPx() }
 
