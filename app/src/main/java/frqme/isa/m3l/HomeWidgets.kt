@@ -1,9 +1,11 @@
 package frqme.isa.m3l
 
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,9 +24,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
@@ -33,8 +42,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +54,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
@@ -55,6 +67,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -368,8 +381,10 @@ internal fun WidgetPickerSheet(
     theme: WallpaperTheme,
     selected: HomeWidgetStyle,
     enabledWidgets: Set<HomeWidgetId>,
+    systemWidgets: List<AppWidgetProviderInfo>,
     onSelect: (HomeWidgetStyle) -> Unit,
     onToggleWidget: (HomeWidgetId, Boolean) -> Unit,
+    onAddSystemWidget: (AppWidgetProviderInfo) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -397,53 +412,244 @@ internal fun WidgetPickerSheet(
                 color = theme.inkColor.copy(alpha = 0.65f),
             )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(14.dp))
 
-            WidgetOption(
-                label = "Digital clock",
-                description = "Stacked hour and minute with the date",
-                style = HomeWidgetStyle.Digital,
-                theme = theme,
-                selected = selected == HomeWidgetStyle.Digital,
-                onClick = { onSelect(HomeWidgetStyle.Digital) },
+            var query by remember { mutableStateOf("") }
+            val context = LocalContext.current
+            val needle = query.trim().lowercase()
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                placeholder = {
+                    Text(
+                        text = "Search widgets",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = theme.inkColor.copy(alpha = 0.5f),
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = theme.inkColor.copy(alpha = 0.5f),
+                    )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear search",
+                                tint = theme.inkColor.copy(alpha = 0.6f),
+                            )
+                        }
+                    }
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = theme.inkColor,
+                    unfocusedTextColor = theme.inkColor,
+                    focusedContainerColor = theme.rowColor.copy(alpha = 0.35f),
+                    unfocusedContainerColor = theme.rowColor.copy(alpha = 0.35f),
+                    focusedBorderColor = theme.accentColor.copy(alpha = 0.6f),
+                    unfocusedBorderColor = theme.inkColor.copy(alpha = 0.16f),
+                    cursorColor = theme.accentColor,
+                ),
             )
 
-            Spacer(Modifier.height(8.dp))
+            val clockStyles = listOf(
+                WidgetStyleEntry(
+                    "Digital clock",
+                    "Stacked hour and minute with the date",
+                    HomeWidgetStyle.Digital,
+                ),
+                WidgetStyleEntry(
+                    "Analog clock",
+                    "A scalloped face with live hands",
+                    HomeWidgetStyle.Analog,
+                ),
+            ).filter { entry ->
+                needle.isEmpty() ||
+                    entry.label.lowercase().contains(needle) ||
+                    entry.description.lowercase().contains(needle)
+            }
 
-            WidgetOption(
-                label = "Analog clock",
-                description = "A scalloped face with live hands",
-                style = HomeWidgetStyle.Analog,
-                theme = theme,
-                selected = selected == HomeWidgetStyle.Analog,
-                onClick = { onSelect(HomeWidgetStyle.Analog) },
-            )
+            val matchingHomeWidgets = HomeWidgetId.entries.filter { widget ->
+                needle.isEmpty() ||
+                    widget.label.lowercase().contains(needle) ||
+                    widget.description.lowercase().contains(needle)
+            }
 
-            Spacer(Modifier.height(24.dp))
+            val matchingSystemWidgets = systemWidgets.filter { info ->
+                needle.isEmpty() ||
+                    runCatching {
+                        info.loadLabel(context.packageManager).toString()
+                    }.getOrDefault("").lowercase().contains(needle) ||
+                    info.provider.packageName.lowercase().contains(needle)
+            }
 
-            Text(
-                text = "Home widgets",
-                style = MaterialTheme.typography.titleMedium,
-                color = theme.inkColor,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "Add colour-tinted widgets to your home screen.",
-                style = MaterialTheme.typography.bodySmall,
-                color = theme.inkColor.copy(alpha = 0.6f),
-            )
-            Spacer(Modifier.height(10.dp))
-
-            HomeWidgetId.entries.forEach { widget ->
-                WidgetToggle(
-                    widget = widget,
+            clockStyles.forEachIndexed { index, entry ->
+                Spacer(Modifier.height(if (index == 0) 20.dp else 8.dp))
+                WidgetOption(
+                    label = entry.label,
+                    description = entry.description,
+                    style = entry.style,
                     theme = theme,
-                    enabled = widget in enabledWidgets,
-                    onToggle = { onToggleWidget(widget, it) },
+                    selected = selected == entry.style,
+                    onClick = { onSelect(entry.style) },
                 )
-                Spacer(Modifier.height(8.dp))
+            }
+
+            if (matchingHomeWidgets.isNotEmpty()) {
+                Spacer(Modifier.height(24.dp))
+
+                Text(
+                    text = "Home widgets",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = theme.inkColor,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Add colour-tinted widgets to your home screen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = theme.inkColor.copy(alpha = 0.6f),
+                )
+                Spacer(Modifier.height(10.dp))
+
+                matchingHomeWidgets.forEach { widget ->
+                    WidgetToggle(
+                        widget = widget,
+                        theme = theme,
+                        enabled = widget in enabledWidgets,
+                        onToggle = { onToggleWidget(widget, it) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
+
+            if (matchingSystemWidgets.isNotEmpty()) {
+                Spacer(Modifier.height(24.dp))
+
+                Text(
+                    text = "System widgets",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = theme.inkColor,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Live widgets from your installed apps. Long-press one on the home screen to move or remove it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = theme.inkColor.copy(alpha = 0.6f),
+                )
+                Spacer(Modifier.height(10.dp))
+
+                matchingSystemWidgets.forEach { info ->
+                    SystemWidgetOption(
+                        info = info,
+                        theme = theme,
+                        onClick = { onAddSystemWidget(info) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+            } else if (needle.isEmpty()) {
+                Spacer(Modifier.height(24.dp))
+
+                Text(
+                    text = "System widgets",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = theme.inkColor,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "No app widgets installed.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = theme.inkColor.copy(alpha = 0.6f),
+                )
+            }
+
+            if (
+                needle.isNotEmpty() &&
+                clockStyles.isEmpty() &&
+                matchingHomeWidgets.isEmpty() &&
+                matchingSystemWidgets.isEmpty()
+            ) {
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    text = "No widgets match \u201c$query\u201d.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = theme.inkColor.copy(alpha = 0.6f),
+                )
             }
         }
+    }
+}
+
+private data class WidgetStyleEntry(
+    val label: String,
+    val description: String,
+    val style: HomeWidgetStyle,
+)
+
+@Composable
+private fun SystemWidgetOption(
+    info: AppWidgetProviderInfo,
+    theme: WallpaperTheme,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val icon = remember(info) {
+        runCatching {
+            info.loadIcon(context, 96).toBitmap(96, 96).asImageBitmap()
+        }.getOrNull()
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(theme.rowColor.copy(alpha = 0.55f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Image(
+                bitmap = icon,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp)),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(theme.rowColor),
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = info.loadLabel(context.packageManager).toString(),
+                style = MaterialTheme.typography.titleSmall,
+                color = theme.inkColor,
+                maxLines = 1,
+            )
+            Text(
+                text = info.provider.packageName,
+                style = MaterialTheme.typography.bodySmall,
+                color = theme.inkColor.copy(alpha = 0.6f),
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = "Add",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = theme.accentColor,
+        )
     }
 }
 

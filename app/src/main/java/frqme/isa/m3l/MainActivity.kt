@@ -1,7 +1,11 @@
 package frqme.isa.m3l
 
 import android.Manifest
+import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -190,6 +194,7 @@ internal fun M3LScreen(
     var homeWidget by remember { mutableStateOf(loadHomeWidgetStyle(context)) }
     var widgetPickerOpen by remember { mutableStateOf(false) }
     var enabledWidgets by remember { mutableStateOf(loadHomeWidgets(context)) }
+    var systemWidgets by remember { mutableStateOf(loadSystemWidgets(context)) }
 
     var permissionTick by remember { mutableIntStateOf(0) }
     val locationGranted = remember(permissionTick) {
@@ -270,6 +275,56 @@ internal fun M3LScreen(
     val hapticFeedback = LocalHapticFeedback.current
     val density = LocalDensity.current
     val gestureThresholdPx = with(density) { 56.dp.toPx() }
+
+    // --- System (Android app) widgets -------------------------------------
+    fun persistSystemWidgets(next: List<SystemWidgetPlacement>) {
+        systemWidgets = next
+        saveSystemWidgets(context, next)
+    }
+
+    fun addSystemWidget(appWidgetId: Int, info: AppWidgetProviderInfo) {
+        val (width, height) = defaultSystemWidgetSize(info)
+        val placement = SystemWidgetPlacement(
+            appWidgetId = appWidgetId,
+            provider = info.provider.flattenToString(),
+            fractionX = 0.5f,
+            fractionY = (0.28f + (systemWidgets.size % 3) * 0.14f).coerceIn(0.2f, 0.8f),
+            widthDp = width,
+            heightDp = height,
+        )
+        persistSystemWidgets(systemWidgets + placement)
+    }
+
+    fun removeSystemWidget(placement: SystemWidgetPlacement) {
+        SystemWidgetHost.get(context).deleteAppWidgetId(placement.appWidgetId)
+        persistSystemWidgets(
+            systemWidgets.filterNot { it.appWidgetId == placement.appWidgetId },
+        )
+    }
+
+    var pendingSystemWidget by remember {
+        mutableStateOf<Pair<Int, AppWidgetProviderInfo>?>(null)
+    }
+    val systemWidgetBindLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val pending = pendingSystemWidget ?: return@rememberLauncherForActivityResult
+        pendingSystemWidget = null
+        val (appWidgetId, info) = pending
+        val manager = AppWidgetManager.getInstance(context)
+        val bound = result.resultCode == Activity.RESULT_OK &&
+            manager.bindAppWidgetIdIfAllowed(appWidgetId, info.provider)
+        if (bound) {
+            addSystemWidget(appWidgetId, info)
+        } else {
+            SystemWidgetHost.get(context).deleteAppWidgetId(appWidgetId)
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    "Couldn't add that widget. Set M3L as your home app, then try again.",
+                )
+            }
+        }
+    }
 
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val drawerSnapSpec = spring<Float>(
@@ -757,6 +812,24 @@ internal fun M3LScreen(
                         .padding(bottom = 24.dp),
                 )
 
+                SystemWidgetsLayer(
+                    theme = selectedTheme,
+                    widgets = systemWidgets,
+                    onUpdate = { updated ->
+                        persistSystemWidgets(
+                            systemWidgets.map { placement ->
+                                if (placement.appWidgetId == updated.appWidgetId) {
+                                    updated
+                                } else {
+                                    placement
+                                }
+                            },
+                        )
+                    },
+                    onRemove = { placement -> removeSystemWidget(placement) },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
                 FloatingHomeWidgets(
                     theme = selectedTheme,
                     weather = widgetWeather,
@@ -1149,10 +1222,12 @@ internal fun M3LScreen(
             }
 
             if (widgetPickerOpen) {
+                val availableSystemWidgets = remember { installedSystemWidgetProviders(context) }
                 WidgetPickerSheet(
                     theme = selectedTheme,
                     selected = homeWidget,
                     enabledWidgets = enabledWidgets,
+                    systemWidgets = availableSystemWidgets,
                     onSelect = { style ->
                         homeWidget = style
                         saveHomeWidgetStyle(context, style)
@@ -1165,6 +1240,31 @@ internal fun M3LScreen(
                             enabledWidgets - widget
                         }
                         saveHomeWidgets(context, enabledWidgets)
+                    },
+                    onAddSystemWidget = { info ->
+                        widgetPickerOpen = false
+                        val host = SystemWidgetHost.get(context)
+                        val manager = AppWidgetManager.getInstance(context)
+                        val appWidgetId = host.allocateAppWidgetId()
+                        if (manager.bindAppWidgetIdIfAllowed(appWidgetId, info.provider)) {
+                            addSystemWidget(appWidgetId, info)
+                        } else {
+                            pendingSystemWidget = appWidgetId to info
+                            val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider)
+                            }
+                            runCatching { systemWidgetBindLauncher.launch(intent) }
+                                .onFailure {
+                                    pendingSystemWidget = null
+                                    host.deleteAppWidgetId(appWidgetId)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            "Set M3L as your home app to add system widgets.",
+                                        )
+                                    }
+                                }
+                        }
                     },
                     onDismiss = { widgetPickerOpen = false },
                 )
